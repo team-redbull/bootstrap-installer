@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-Automated OpenShift 4.20 UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime.
+Automated OpenShift UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime. OCP version is config-driven (`openshift_install_bin` per site/cluster); the image can carry multiple `openshift-install-<version>` binaries so switching versions needs no rebuild or code change.
 
 ## Running the Tool
 

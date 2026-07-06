@@ -61,6 +61,10 @@ image_mirrors:
 #   ssh_public_key_path: ~/.ssh/id_rsa.pub
 
 # --- Tool paths --------------------------------------------------------------
+# Default OCP version's installer binary. Image can carry multiple
+# openshift-install-<version> binaries (see Dockerfile) — pick another version
+# per site/cluster by overriding openshift_install_bin, no rebuild needed as
+# long as that version's binary was baked in.
 openshift_install_bin: /usr/local/bin/openshift-install-4.20
 terraform_bin: /usr/local/bin/terraform
 # terraform_dir defaults to the vsphere/ folder inside the cloned repo (auto-resolved).

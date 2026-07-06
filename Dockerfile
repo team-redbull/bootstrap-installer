@@ -20,12 +20,13 @@ RUN unzip /tmp/terraform_1.14.6_linux_amd64.zip -d /usr/local/bin/ \
 COPY utils_bin/argocd-linux-amd64 /usr/local/bin/argocd
 RUN chmod +x /usr/local/bin/argocd
 
-# OCP binaries — download from your mirror and place in bin/ before building:
-#   bin/openshift-install-4.20
-#   bin/oc
-COPY bin/openshift-install-4.20 /usr/local/bin/openshift-install-4.20
-COPY bin/oc /usr/local/bin/oc
-RUN chmod +x /usr/local/bin/openshift-install-4.20 /usr/local/bin/oc
+# OCP binaries — download from your mirror and place in bin/ before building.
+# Drop one openshift-install-<version> per OCP version you need (e.g.
+# bin/openshift-install-4.20, bin/openshift-install-4.21) plus bin/oc.
+# All get baked into the image; switching versions is just a config change
+# (openshift_install_bin in the site/cluster yaml) — no Dockerfile edit needed.
+COPY bin/ /usr/local/bin/
+RUN chmod +x /usr/local/bin/*
 
 # App
 COPY . .

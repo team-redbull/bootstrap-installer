@@ -1,0 +1,93 @@
+# Build the image and get it into an air-gapped environment
+
+Two machines involved:
+
+- **Build host** — has internet access, used to assemble the image.
+- **Air-gapped host** — no internet, runs the image against the disconnected vSphere env.
+
+## 1. Stage binaries on the build host
+
+The Dockerfile bakes in everything the tool needs so the air-gapped host
+never fetches anything at runtime.
+
+```bash
+mkdir -p bin
+```
+
+Drop into `bin/`:
+
+| File | Source |
+|---|---|
+| `openshift-install-<version>` | mirror or `https://mirror.openshift.com/pub/openshift-v4/clients/ocp/<version>/` — download `openshift-install-linux.tar.gz`, extract, rename binary to `openshift-install-<version>` |
+| `oc` | same page, `openshift-client-linux.tar.gz` |
+
+You can drop more than one `openshift-install-<version>` in `bin/` (e.g.
+`openshift-install-4.20`, `openshift-install-4.21`) — all get copied into the
+image. Switching versions later is a config change
+(`openshift_install_bin` in `config/sites/<site>.yaml` or
+`config/clusters/<cluster>.yaml`), no rebuild.
+
+`terraform` and `argocd` are already vendored in `utils_bin/` (Git LFS) —
+nothing to fetch for those.
+
+## 2. Build the image
+
+```bash
+docker build -t bootstrap-installer:<tag> .
+```
+
+Use a tag that means something to you (date, OCP version, git sha) — the
+image has no version baked into its name.
+
+## 3. Export the image
+
+```bash
+docker save bootstrap-installer:<tag> | gzip > bootstrap-installer-<tag>.tar.gz
+```
+
+## 4. Move it across the air gap
+
+Copy `bootstrap-installer-<tag>.tar.gz` across on whatever media your
+environment allows (USB, approved transfer host, etc.). Nothing else from
+the build host is required — `config/` and `clusters/` for a specific
+cluster run are edited/mounted on the air-gapped host itself.
+
+## 5. Load it on the air-gapped host
+
+```bash
+gunzip -c bootstrap-installer-<tag>.tar.gz | docker load
+```
+
+If the air-gapped host pulls images from an internal registry instead of
+running `docker load` directly:
+
+```bash
+docker load < bootstrap-installer-<tag>.tar.gz
+docker tag bootstrap-installer:<tag> internal-registry.local:5000/bootstrap-installer:<tag>
+docker push internal-registry.local:5000/bootstrap-installer:<tag>
+```
+
+## 6. Run it
+
+```bash
+export VSPHERE_PASSWORD="..."
+docker run --rm -it \
+  -e VSPHERE_PASSWORD \
+  -v "$(pwd)/config:/app/config" \
+  -v "$(pwd)/clusters:/app/clusters" \
+  bootstrap-installer:<tag> --config config/clusters/<name>.yaml
+```
+
+Mount `config/` and `clusters/` so cluster definitions, secrets
+(`config/pull-secret.json`, `config/additional-trust-bundle.pem`) and
+generated artifacts (ignition, tfstate, kubeconfig) persist outside the
+container.
+
+## Notes
+
+- This only covers getting the **tool's** image across the air gap. Mirroring
+  the actual OCP release payload into your internal registry
+  (`image_mirrors` in `config/defaults.yaml`) is a separate step, done with
+  your existing `oc-mirror`/registry process before first install.
+- `vsphere/providers/` (Terraform provider binaries) is already committed —
+  no registry access needed for `terraform init`.
