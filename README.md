@@ -177,6 +177,21 @@ dns_servers:
 # only if this site uses different endpoints than the defaults.
 ```
 
+#### vSphere tag guard
+
+`defaults.yaml` sets a safety check that runs before Terraform touches any
+VM:
+
+```yaml
+vsphere_required_tag_category: "is_nvm_Allowed"
+vsphere_required_tag_name: "yes"
+```
+
+If set, Terraform aborts unless `vsphere_cluster` (the compute cluster named
+in the site profile, e.g. `Cluster-Prod-01` above) carries that tag —
+guards against provisioning onto a compute cluster that wasn't cleared for
+this automation. Leave both empty to skip the check.
+
 ### 3. Cluster config — `config/clusters/<cluster>.yaml`
 
 One file per cluster. See `config/clusters/example-cluster.yaml` for a full reference:
@@ -200,7 +215,7 @@ vm_network: VLAN105-OCP
 # argocd_hub_token: <sa-token>
 
 # Any key from defaults.yaml or the site profile can be overridden here
-# openshift_install_bin: /usr/local/bin/openshift-install-4.21
+# openshift_install_bin: /opt/ocp-bin/openshift-install-4.21
 ```
 
 ### Sensitive files (never committed)
@@ -409,8 +424,12 @@ bin/
 ### 2. Build the image
 
 ```bash
-docker build -t ocp-bootstrap:4.20 .
+docker build --platform linux/amd64 -t ocp-bootstrap:4.20 .
 ```
+
+`--platform linux/amd64` required on Apple Silicon / non-x86-64 build hosts —
+otherwise image inherits host arch and dies at runtime with
+`exec /usr/local/bin/python3: exec format error` on the amd64 vsphere target.
 
 ### 3. Transfer to airgap environment
 

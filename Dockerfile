@@ -25,8 +25,14 @@ RUN chmod +x /usr/local/bin/argocd
 # bin/openshift-install-4.20, bin/openshift-install-4.21) plus bin/oc.
 # All get baked into the image; switching versions is just a config change
 # (openshift_install_bin in the site/cluster yaml) — no Dockerfile edit needed.
-COPY bin/ /usr/local/bin/
-RUN chmod +x /usr/local/bin/*
+#
+# Dedicated dir (not /usr/local/bin) so nothing in bin/ can collide with or
+# overwrite base-image binaries (python3, sh, etc). Callable bare via PATH,
+# matching the absolute paths hardcoded in config/defaults.yaml
+# (terraform_bin, openshift_install_bin — update those if you change this dir).
+COPY bin/ /opt/ocp-bin/
+RUN chmod +x /opt/ocp-bin/*
+ENV PATH="/opt/ocp-bin:${PATH}"
 
 # App
 COPY . .

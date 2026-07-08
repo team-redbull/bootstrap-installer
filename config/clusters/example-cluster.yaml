@@ -18,7 +18,7 @@ vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs
 
 # Optional: override any site or global default for this specific cluster
 # wildcard_dns_api_url: http://other-dns-api/api/wildcard
-# openshift_install_bin: /usr/local/bin/openshift-install-4.21
+# openshift_install_bin: /opt/ocp-bin/openshift-install-4.21
 # terraform_dir: /opt/ocp-terraform-dev
 
 # Optional: ArgoCD hub registration

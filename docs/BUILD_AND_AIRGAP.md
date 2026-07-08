@@ -33,11 +33,18 @@ nothing to fetch for those.
 ## 2. Build the image
 
 ```bash
-docker build -t bootstrap-installer:<tag> .
+docker build --platform linux/amd64 -t bootstrap-installer:<tag> .
 ```
 
 Use a tag that means something to you (date, OCP version, git sha) — the
 image has no version baked into its name.
+
+**`--platform linux/amd64` is required if building on Apple Silicon (arm64)
+or any non-x86-64 host.** Target vSphere hosts are x86-64; without this flag
+Docker builds for the host's native arch and the container fails at runtime
+with `exec /usr/local/bin/python3: exec format error`. All vendored binaries
+(`bin/oc`, `bin/openshift-install-*`, `utils_bin/terraform`, `utils_bin/argocd`)
+are already amd64 — only the base Python image arch was wrong.
 
 ## 3. Export the image
 
