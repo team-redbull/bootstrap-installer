@@ -187,10 +187,11 @@ vsphere_required_tag_category: "is_nvm_Allowed"
 vsphere_required_tag_name: "yes"
 ```
 
-If set, Terraform aborts unless `vsphere_cluster` (the compute cluster named
-in the site profile, e.g. `Cluster-Prod-01` above) carries that tag —
-guards against provisioning onto a compute cluster that wasn't cleared for
-this automation. Leave both empty to skip the check.
+If set, bootstrap aborts (before Terraform runs, via a vCenter REST API
+check) unless `vsphere_cluster` (the compute cluster named in the site
+profile, e.g. `Cluster-Prod-01` above) carries that tag — guards against
+provisioning onto a compute cluster that wasn't cleared for this automation.
+Leave both empty to skip the check.
 
 ### 3. Cluster config — `config/clusters/<cluster>.yaml`
 
@@ -220,14 +221,17 @@ vm_network: VLAN105-OCP
 
 ### Sensitive files (never committed)
 
-Place these in `config/` before running:
+Place these in `config/` before running — see
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md) for the full picture (fixed
+paths, what each file looks like, the one env var):
 
-| File                                  | Description                              |
-| ------------------------------------- | ---------------------------------------- |
-| `config/pull-secret.json`             | Red Hat / mirror registry pull secret    |
-| `config/additional-trust-bundle.pem`  | CA certificate for your mirror registry  |
+| File                                  | Required | Description                              |
+| ------------------------------------- | -------- | ----------------------------------------- |
+| `config/pull-secret.json`             | yes      | Red Hat / mirror registry pull secret     |
+| `config/ssh-public-key.pub`           | yes      | SSH public key baked into ignition        |
+| `config/additional-trust-bundle.pem`  | no       | CA certificate for your mirror registry   |
 
-Set the vCenter password as an environment variable (name must match `vcenter_password_env` in the site profile):
+Set the vCenter password as an environment variable (name must match `vcenter_password_env` in the site profile) — the only input that isn't a file under `config/`:
 
 ```bash
 export VSPHERE_PASSWORD="your-vcenter-password"
@@ -467,7 +471,7 @@ docker run --rm -e VSPHERE_PASSWORD="..." \
   ocp-bootstrap:4.20 --config config/clusters/<name>.yaml --destroy
 ```
 
-Place `config/pull-secret.json` and `config/additional-trust-bundle.pem` on the bastion host before running — they are mounted in via the `config/` volume and are never baked into the image.
+Place `config/pull-secret.json`, `config/ssh-public-key.pub`, and (if needed) `config/additional-trust-bundle.pem` on the bastion host before running — they are mounted in via the `config/` volume and are never baked into the image. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ---
 

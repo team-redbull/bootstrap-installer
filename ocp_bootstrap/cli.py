@@ -17,6 +17,7 @@ from .renderer import build_template_context, render_templates
 from .site import load_site_profile
 from .terraform import run_terraform, run_terraform_destroy
 from .utils import setup_logging, validate_prerequisites
+from .validate_inputs import validate_inputs
 
 
 @dataclass
@@ -245,6 +246,7 @@ def main() -> None:
         _run_destroy(ctx)
         return
 
+    validate_inputs(ctx.profile, ctx.logger)
     _run_network(ctx)
     _run_templates(ctx)
     _run_ignition(ctx, args)

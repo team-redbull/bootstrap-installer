@@ -31,6 +31,7 @@ vsphere/terraform.tfvars
 
 # Sensitive config files — drop these in config/ but never commit them
 config/pull-secret.json
+config/ssh-public-key.pub
 config/additional-trust-bundle.pem
 
 # Cluster output lives in clusters/<name>/ (default work dir is inside this repo).

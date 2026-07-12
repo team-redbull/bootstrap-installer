@@ -1,5 +1,4 @@
 import logging
-import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,7 +6,7 @@ from typing import Any, Dict
 
 from jinja2 import Environment, FileSystemLoader
 
-from .constants import SCRIPT_DIR, TEMPLATES_DIR
+from .constants import PULL_SECRET_FILE, SSH_PUBLIC_KEY_FILE, TEMPLATES_DIR, TRUST_BUNDLE_FILE
 
 
 def build_template_context(
@@ -20,37 +19,16 @@ def build_template_context(
 ) -> Dict[str, Any]:
     """Merge all data into a single Jinja2 template context."""
 
-    # Pull secret: site profile path → config/pull-secret.json → PULL_SECRET env var
-    pull_secret_path = Path(
-        profile.get("pull_secret_path", str(SCRIPT_DIR / "config" / "pull-secret.json"))
-    )
-    if pull_secret_path.exists():
-        pull_secret = pull_secret_path.read_text().strip()
-    else:
-        pull_secret = os.environ.get("PULL_SECRET", "{}")
-        if pull_secret == "{}":
-            print(f"WARNING: No pull secret found at {pull_secret_path} or PULL_SECRET env var")
+    # Required inputs live at fixed paths under config/ (see docs/CONFIGURATION.md).
+    # validate_inputs() already checked these exist before this phase runs —
+    # read unconditionally here so a bug in that gate surfaces immediately.
+    pull_secret = PULL_SECRET_FILE.read_text().strip()
+    ssh_key = SSH_PUBLIC_KEY_FILE.read_text().strip()
 
-    # SSH key: site profile path → ~/.ssh/id_rsa.pub → SSH_PUBLIC_KEY env var
-    ssh_key = ""
-    ssh_key_path = Path(
-        profile.get("ssh_public_key_path", str(Path.home() / ".ssh" / "id_rsa.pub"))
-    )
-    if ssh_key_path.exists():
-        ssh_key = ssh_key_path.read_text().strip()
-    elif os.environ.get("SSH_PUBLIC_KEY"):
-        ssh_key = os.environ["SSH_PUBLIC_KEY"]
-
-    # Additional trust bundle: site profile path → config/additional-trust-bundle.pem
+    # Optional: only needed if the mirror registry uses a self-signed/internal CA.
     additional_trust_bundle = ""
-    trust_bundle_path = Path(
-        profile.get(
-            "additional_trust_bundle_path",
-            str(SCRIPT_DIR / "config" / "additional-trust-bundle.pem"),
-        )
-    )
-    if trust_bundle_path.exists():
-        additional_trust_bundle = trust_bundle_path.read_text().strip()
+    if TRUST_BUNDLE_FILE.exists():
+        additional_trust_bundle = TRUST_BUNDLE_FILE.read_text().strip()
 
     vm_network = profile.get("vm_network")
     if not vm_network:

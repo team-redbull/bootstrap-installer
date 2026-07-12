@@ -68,6 +68,8 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 | `csr.py` | CSR approval polling loop |
 | `argocd.py` | ArgoCD hub cluster registration via kube API (no CLI needed) |
 | `utils.py` | `run_cmd()`, `setup_logging()`, `validate_prerequisites()` |
+| `validate_inputs.py` | Fail-fast checks for required config files + vSphere tag guard, before any phase runs |
+| `vsphere_check.py` | vCenter REST tagging API client — backs the tag guard (no Terraform equivalent exists) |
 
 ### Terraform (`vsphere/`)
 
@@ -80,8 +82,10 @@ Each cluster writes its artifacts here. Terraform state and rendered configs are
 ## Important Constraints
 
 - **Binary validation runs before any provisioning.** `validate_prerequisites()` checks `openshift-install`, `terraform`, and `oc` (only what's actually needed based on flags) and exits immediately if any are missing.
+- **Input validation runs right after** (non-destroy runs only). `validate_inputs()` checks required files exist and (if configured) that `vsphere_cluster` carries the required tag — exits before `_run_network` so nothing is allocated on a doomed run. See `docs/CONFIGURATION.md`.
+- **All container config lives in exactly one place: `config/`.** Fixed filenames (`pull-secret.json`, `ssh-public-key.pub`, `additional-trust-bundle.pem`), no site-profile path overrides, no env-var fallbacks for any of them — see `ocp_bootstrap/constants.py`. The only environment variable used at runtime is the vCenter password (`VSPHERE_PASSWORD` by default, name configurable via `vcenter_password_env`).
 - **Cluster name limit:** 27 chars, alphanumeric + hyphens only, no leading/trailing hyphen.
 - **Terraform state is per-cluster** — destroying one cluster never affects others.
 - **`compute_ip_offsets: []`** by default means no compute nodes; infra nodes handle all workloads.
 - **No VIPs, no load balancer** — DNS round-robin across all control plane IPs for `api`/`api-int`, and all infra IPs for `*.apps`.
-- **Sensitive files not committed:** `config/pull-secret.json`, `config/additional-trust-bundle.pem`.
+- **Sensitive files not committed:** `config/pull-secret.json`, `config/ssh-public-key.pub`, `config/additional-trust-bundle.pem`.

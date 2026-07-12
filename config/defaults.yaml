@@ -55,10 +55,11 @@ image_mirrors:
     mirror: mirror.registry.example.local:5000
 
 # --- Credentials and certificates -------------------------------------------
-# Drop files in config/ — no site profile change needed unless paths differ.
-#   pull_secret_path: config/pull-secret.json
-#   additional_trust_bundle_path: config/additional-trust-bundle.pem
-#   ssh_public_key_path: ~/.ssh/id_rsa.pub
+# Fixed paths under config/ — see docs/CONFIGURATION.md. Not configurable here;
+# drop the files at these exact names and nothing else to set.
+#   config/pull-secret.json               (required)
+#   config/ssh-public-key.pub             (required)
+#   config/additional-trust-bundle.pem    (optional, self-signed mirror CA)
 
 # --- Tool paths --------------------------------------------------------------
 # Default OCP version's installer binary. Image can carry multiple
@@ -77,8 +78,8 @@ terraform_bin: /usr/local/bin/terraform
 terraform_plugin_dir: ./providers
 
 # --- vSphere tag guard -------------------------------------------------------
-# If set, terraform will abort if vsphere_cluster lacks this tag.
-# Leave empty to skip the check.
+# Checked in Python (ocp_bootstrap/vsphere_check.py) before any provisioning —
+# bootstrap aborts if vsphere_cluster lacks this tag. Leave empty to skip.
 vsphere_required_tag_category: "is_nvm_Allowed"
 vsphere_required_tag_name: "yes"
 

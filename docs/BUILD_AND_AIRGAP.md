@@ -86,9 +86,10 @@ docker run --rm -it \
 ```
 
 Mount `config/` and `clusters/` so cluster definitions, secrets
-(`config/pull-secret.json`, `config/additional-trust-bundle.pem`) and
-generated artifacts (ignition, tfstate, kubeconfig) persist outside the
-container.
+(`config/pull-secret.json`, `config/ssh-public-key.pub`,
+`config/additional-trust-bundle.pem` — see
+[CONFIGURATION.md](CONFIGURATION.md)) and generated artifacts (ignition,
+tfstate, kubeconfig) persist outside the container.
 
 ## Notes
 
