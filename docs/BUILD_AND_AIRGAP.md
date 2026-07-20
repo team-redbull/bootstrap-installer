@@ -22,7 +22,7 @@ Two machines involved:
 
 ---
 
-## 1. Build the image (build host)
+## 1. Build the image (build host) — required, one time
 
 ```bash
 docker build --platform linux/amd64 -t bootstrap-installer:latest .
@@ -36,11 +36,12 @@ with `exec /usr/local/bin/python3: exec format error`.
 The image only contains the Python app + dependencies — no OCP version, no
 Terraform version, nothing to keep in sync as those change.
 
-## 2. Stage the binaries the container will mount (build host)
+## 2. Stage the binaries the container will mount (build host) — required
 
-Two host directories, kept **outside** the image:
+Two host directories, kept **outside** the image. Both are required for a
+full run; skip the ones tied to a phase you're always going to `--skip-*`.
 
-### `bin/` — terraform / oc / openshift-install
+### `bin/` — terraform / oc / openshift-install (required, unless `--skip-terraform --skip-ignition`)
 
 ```bash
 mkdir -p bin
@@ -64,7 +65,7 @@ one.
 All of `bin/` gets mounted read-only onto `/opt/ocp-bin` (on `PATH` in the
 container) at run time — nothing here needs to be baked into the image.
 
-### `vsphere/providers/` — Terraform provider mirror
+### `vsphere/providers/` — Terraform provider mirror (required, unless `--skip-terraform`)
 
 ```bash
 cd vsphere/
@@ -76,13 +77,13 @@ re-run it if you change Terraform major versions or add/update a provider.
 Not committed to the repo (gitignored); it travels across the air gap as a
 plain directory alongside `bin/`.
 
-## 3. Export the image (build host)
+## 3. Export the image (build host) — required
 
 ```bash
 docker save bootstrap-installer:latest | gzip > bootstrap-installer.tar.gz
 ```
 
-## 4. Move everything across the air gap
+## 4. Move everything across the air gap — required
 
 Three things travel across, all as plain files/directories (USB, approved
 transfer host, etc.):
@@ -94,7 +95,7 @@ transfer host, etc.):
 `config/` and `clusters/` for a specific cluster run are edited directly on
 the air-gapped host — they don't need to come from the build host.
 
-## 5. Load the image on the air-gapped host
+## 5. Load the image on the air-gapped host — required
 
 ```bash
 gunzip -c bootstrap-installer.tar.gz | docker load

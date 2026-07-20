@@ -107,7 +107,7 @@ binaries (terraform/oc/openshift-install) and the Terraform provider mirror —
 the image itself has no version baked in, see
 [BUILD_AND_AIRGAP.md](BUILD_AND_AIRGAP.md).
 
-## vSphere tag guard
+## vSphere tag guard (optional)
 
 Optional pre-provisioning check: aborts if the target compute cluster (
 `vsphere_cluster` in the site profile) lacks a specific vSphere tag. Set in

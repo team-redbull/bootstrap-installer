@@ -1,6 +1,6 @@
 # ocp-bootstrap
 
-Automated OpenShift 4.20 UPI cluster provisioning on vSphere for disconnected (airgap) environments.
+Automated OpenShift UPI cluster provisioning on vSphere for disconnected (airgap) environments.
 
 Replaces a multi-hour manual process with a single command: cluster config YAML in → running cluster out.
 
@@ -38,67 +38,157 @@ defaults.yaml                          │
 **DNS topology — no VIPs, no load balancer required:**
 
 | Record                       | Resolves to                                     |
-| ---------------------------- | ----------------------------------------------- |
+| ----------------------------- | ----------------------------------------------- |
 | `api.<cluster>.<domain>`     | All 3 control plane IPs (round-robin A records) |
 | `api-int.<cluster>.<domain>` | All 3 control plane IPs (round-robin A records) |
 | `*.apps.<cluster>.<domain>`  | All 3 infra node IPs (round-robin A records)    |
 
 ---
 
-## Prerequisites
+## Version Compatibility
 
-| Tool                     | Purpose                                            |
-| ------------------------ | -------------------------------------------------- |
-| Python 3.10+             | Run this tool                                      |
-| `openshift-install-4.20` | Generate manifests and ignition configs            |
-| `terraform` ≥ 1.0        | Provision vSphere VMs                              |
-| `oc` CLI                 | CSR approval loop; ArgoCD hub cluster registration |
+Nothing in the image or the tool pins these — pick the row for the OCP
+release you're installing, stage the matching binaries/template, and go.
 
-The tool validates all required binaries at startup before any provisioning work begins.
+| OCP version | `openshift-install-<ver>` / `oc` | `vm_template` (RHCOS OVA) | `terraform` binary | `vmware/vsphere` provider |
+| --- | --- | --- | --- | --- |
+| 4.19 | `openshift-install-4.19` | `rhcos-419` (import the matching RHCOS OVA into vCenter) | any ≥ 1.0 (`required_version >= 0.13` in `vsphere/versions.tf`) | ≥ 2.0 (repo mirrors 2.15.0, see `vsphere/providers/`) |
+| 4.20 | `openshift-install-4.20` | `rhcos-420` | same | same |
+| 4.21 | `openshift-install-4.21` | `rhcos-421` | same | same |
+
+Rules of thumb:
+
+- **`openshift-install` and `oc` must match the OCP minor version you're
+  installing** — that's the one hard pin. Everything else is loose.
+- **`vm_template`** (site/cluster config) must be the RHCOS OVA for that same
+  minor — import it into vCenter first, name it to match.
+- **`terraform` binary** — any recent 1.x works (`vsphere/versions.tf` only
+  requires `>= 0.13`); it isn't tied to the OCP version at all.
+- **Providers** (`vmware/vsphere`, `hashicorp/null`,
+  `community-terraform-providers/ignition`) — versions in
+  `vsphere/providers/` are whatever `terraform providers mirror` pulled last;
+  re-run that command to bump them, independent of OCP version.
+
+To add a new OCP version: drop `openshift-install-<ver>` + matching `oc` in
+`bin/`, import the RHCOS OVA as `rhcos-<ver>`, set `vm_template`/
+`openshift_install_bin` in the cluster or site config. No image rebuild.
 
 ---
 
-## Installation
+## Quick Start (Docker — recommended)
 
-### 1. Clone and install Python dependencies
+The image is **version-agnostic**: it contains the Python tool only.
+`terraform`, `oc`, `openshift-install`, and the Terraform provider mirror are
+never baked in — you bind-mount them at `docker run`. Build the image once,
+reuse it for every OCP release and Terraform version, forever. Full
+walkthrough (including moving everything across an air gap):
+[docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md).
 
-```bash
-git clone <repo-url>
-cd bootstrap-installer
-pip install -r requirements.txt
-```
+There's also a no-Docker path if you'd rather run the tool directly on a
+host — see [Alternative: run without Docker](#alternative-run-without-docker).
 
-Python packages required (`requirements.txt`):
-
-| Package    | Version  | Purpose                        |
-| ---------- | -------- | ------------------------------ |
-| `PyYAML`   | ≥ 6.0    | Config file parsing            |
-| `Jinja2`   | ≥ 3.1    | Template rendering             |
-| `requests` | ≥ 2.31   | DNS API + VLAN Manager calls   |
-
-### 2. Install binaries
-
-None of `terraform`, `oc`, or `openshift-install` are committed to this repo
-— none of them are version-pinned by the tool, so you fetch whichever
-versions you need and put them on `PATH` yourself (typically on the bastion
-host running the bootstrap tool):
-
-| Binary | Source |
-|---|---|
-| `terraform` | `https://releases.hashicorp.com/terraform/` (linux/amd64 zip) |
-| `oc`, `openshift-install` | your Red Hat / mirror registry — see [docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md) |
+### 1. Build the image — **required**, one time
 
 ```bash
-unzip terraform_*_linux_amd64.zip -d /usr/local/bin/
-chmod +x /usr/local/bin/terraform
+docker build --platform linux/amd64 -t bootstrap-installer:latest .
 ```
 
-No `argocd` CLI is needed anywhere — hub registration talks to the
-Kubernetes API directly (`ocp_bootstrap/argocd.py`).
+`--platform linux/amd64` is required on Apple Silicon / non-x86-64 build
+hosts — otherwise the image inherits the host arch and dies at runtime with
+`exec /usr/local/bin/python3: exec format error` on the amd64 vSphere target.
 
-### 3. Terraform providers
+### 2. Stage binaries — **required**
 
-Terraform providers (`vmware/vsphere`, `community-terraform-providers/ignition`, `hashicorp/null`) are **pre-downloaded** into `vsphere/providers/` and committed to this repo. No internet access is needed — `terraform init` will use the committed local providers automatically.
+None of `terraform`, `oc`, or `openshift-install` ship in the image. Put
+them in a `bin/` directory next to `config/`:
+
+```
+bin/
+  openshift-install-4.20    ← your mirror or mirror.openshift.com (linux/amd64)
+  oc                        ← OCP client tarball (linux/amd64)
+  terraform                 ← releases.hashicorp.com (linux/amd64)
+```
+
+And mirror the Terraform providers into `vsphere/providers/`:
+
+```bash
+cd vsphere/ && terraform providers mirror -platform=linux_amd64 providers/
+```
+
+(Only needed if you're actually running Terraform — skip this pair if
+you're only ever going to run with `--skip-terraform`.)
+
+### 3. Provide config and secrets — **required**
+
+| Item | Required? | What |
+| --- | --- | --- |
+| `config/sites/<site>.yaml` | **required** | vCenter, vSphere topology, DNS — one per physical site |
+| `config/clusters/<name>.yaml` | **required** | one per cluster — name, segment, port group |
+| `config/pull-secret.json` | **required** | registry pull secret |
+| `config/ssh-public-key.pub` | **required** | SSH key baked into ignition |
+| `VSPHERE_PASSWORD` env var | **required** | vCenter password, never written to disk |
+| `config/additional-trust-bundle.pem` | optional | only if your mirror/vCenter uses a self-signed cert |
+| `argocd_hub_api_url` + token (cluster config) | optional | skip unless you want automatic ArgoCD hub registration |
+| `compute_ip_offsets` (cluster/site config) | optional | empty by default — infra nodes handle all workloads |
+| `vsphere_required_tag_category`/`_name` (defaults.yaml) | optional | pre-provisioning vSphere tag guard, leave empty to skip |
+
+Full details: [Configuration](#configuration) below and
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+### 4. Run — **required**
+
+```bash
+export VSPHERE_PASSWORD="your-vcenter-password"
+
+docker run --rm -it \
+  -e VSPHERE_PASSWORD \
+  -v "$(pwd)/config:/app/config" \
+  -v "$(pwd)/clusters:/app/clusters" \
+  -v "$(pwd)/bin:/opt/ocp-bin:ro" \
+  -v "$(pwd)/vsphere/providers:/app/vsphere/providers:ro" \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml
+```
+
+| Mount | Contents | Required? |
+| --- | --- | --- |
+| `config/` | cluster YAMLs, pull secret, ssh key, trust bundle | **required** |
+| `clusters/` | generated artifacts (ignition, tfstate, kubeconfig) persist here | **required** |
+| `bin/` | `terraform`, `oc`, `openshift-install-<version>` | **required** unless using `--skip-terraform --skip-ignition` |
+| `vsphere/providers/` | Terraform provider mirror | **required** unless using `--skip-terraform` |
+
+To switch OCP or Terraform version later: drop the new binary in `bin/` (and
+re-run the provider mirror step if the Terraform major version changed),
+point `openshift_install_bin`/`terraform_bin` at it if the filename changed,
+and run the same container again — no rebuild, no new image tag.
+
+### Running on a local machine (not air-gapped)
+
+Same four steps above, same image — the only thing air-gap adds is
+saving/transferring/loading the image tarball across the gap (steps 3–5 in
+[docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md)). On a machine that
+already has network access to vCenter/DNS API/mirror registry, skip that and
+just `docker build` then `docker run` directly, back to back:
+
+```bash
+# one time
+docker build --platform linux/amd64 -t bootstrap-installer:latest .
+mkdir -p bin
+# copy openshift-install-<ver>, oc, terraform into bin/ — see Version Compatibility above
+cd vsphere/ && terraform providers mirror -platform=linux_amd64 providers/ && cd ..
+
+# every run
+export VSPHERE_PASSWORD="your-vcenter-password"
+docker run --rm -it \
+  -e VSPHERE_PASSWORD \
+  -v "$(pwd)/config:/app/config" \
+  -v "$(pwd)/clusters:/app/clusters" \
+  -v "$(pwd)/bin:/opt/ocp-bin:ro" \
+  -v "$(pwd)/vsphere/providers:/app/vsphere/providers:ro" \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml
+```
+
+`--platform linux/amd64` still applies on Apple Silicon/arm64 even locally —
+the vSphere target is always x86-64.
 
 ---
 
@@ -107,14 +197,12 @@ Terraform providers (`vmware/vsphere`, `community-terraform-providers/ignition`,
 The tool uses a **three-layer merge** — each layer overrides the one above it:
 
 ```
-config/defaults.yaml                   ← global defaults (sizing, offsets, tool paths)
-  └── config/sites/<site>.yaml         ← per-site (vcenter, vSphere topology, DNS servers)
-        └── config/clusters/<name>.yaml  ← per-cluster (name, segment, port group)
+config/defaults.yaml                   ← global defaults (sizing, offsets, tool paths) — required, ships with sane example values
+  └── config/sites/<site>.yaml         ← per-site (vcenter, vSphere topology, DNS servers) — required, one per site
+        └── config/clusters/<name>.yaml  ← per-cluster (name, segment, port group) — required, one per cluster
 ```
 
-### 1. Global defaults — `config/defaults.yaml`
-
-Shared across all sites. Update this file with your environment's actual values before first use. Key values:
+### 1. Global defaults — `config/defaults.yaml` (required, edit before first use)
 
 ```yaml
 # IP layout
@@ -122,7 +210,7 @@ gateway_offset: 254
 infra_ip_offsets: [1, 2, 3]
 control_plane_ip_offsets: [4, 5, 6]
 bootstrap_ip_offset: 7
-compute_ip_offsets: []         # empty = no compute nodes; e.g. [8, 9, 10] to add 3
+compute_ip_offsets: []         # optional — empty = no compute nodes; e.g. [8, 9, 10] to add 3
 
 # VM sizing
 control_plane_num_cpus: 8
@@ -130,7 +218,7 @@ control_plane_memory: 24576   # MB
 infra_num_cpus: 8
 infra_memory: 32768           # MB
 
-# Mirror registry (one entry per source; override per site/cluster if needed)
+# Mirror registry — required, one entry per source; override per site/cluster if needed
 image_mirrors:
   - source: quay.io/openshift-release-dev/ocp-release
     mirror: mirror.registry.example.local:5000/openshift/release
@@ -139,19 +227,19 @@ image_mirrors:
   - source: registry.redhat.io
     mirror: mirror.registry.example.local:5000
 
-# APIs
+# APIs — required
 wildcard_dns_api_url: http://dns-api.example.local:8080/api/wildcard
 vlan_manager_url: http://vlan-manager.example.local:8000
 ```
 
-### 2. Site profile — `config/sites/<site>.yaml`
+### 2. Site profile — `config/sites/<site>.yaml` (required, one per site)
 
 Contains only what differs per physical site — vSphere topology and local network. Everything else (mirrors, APIs, sizing) is inherited from `defaults.yaml`. See `config/sites/site-a.yaml` as a reference:
 
 ```yaml
 site_name: site-a
 
-# vSphere
+# vSphere — required
 vcenter: vcenter.site-a.example.local
 vcenter_user: administrator@vsphere.local
 vcenter_password_env: VSPHERE_PASSWORD   # reads $VSPHERE_PASSWORD at runtime
@@ -162,21 +250,22 @@ vsphere_dvs_name: DVS-Prod-SiteA
 vsphere_folder: /DC-SiteA/vm/OCP-Clusters
 vm_template: rhcos-420
 
-# DNS / network
+# DNS / network — required
 base_domain: ocp.example.local
 search_domain: example.local
 dns_servers:
   - 10.100.0.10
   - 10.100.0.11
 
-# Override image_mirrors, wildcard_dns_api_url, or vlan_manager_url here
-# only if this site uses different endpoints than the defaults.
+# Optional — only if this site uses different endpoints than the defaults
+# image_mirrors: ...
+# wildcard_dns_api_url: ...
+# vlan_manager_url: ...
 ```
 
-#### vSphere tag guard
+#### vSphere tag guard (optional)
 
-`defaults.yaml` sets a safety check that runs before Terraform touches any
-VM:
+`defaults.yaml` sets a safety check that runs before Terraform touches any VM:
 
 ```yaml
 vsphere_required_tag_category: "is_nvm_Allowed"
@@ -187,31 +276,31 @@ If set, bootstrap aborts (before Terraform runs, via a vCenter REST API
 check) unless `vsphere_cluster` (the compute cluster named in the site
 profile, e.g. `Cluster-Prod-01` above) carries that tag — guards against
 provisioning onto a compute cluster that wasn't cleared for this automation.
-Leave both empty to skip the check.
+**Leave both empty to skip the check.**
 
-### 3. Cluster config — `config/clusters/<cluster>.yaml`
+### 3. Cluster config — `config/clusters/<cluster>.yaml` (required, one per cluster)
 
-One file per cluster. See `config/clusters/example-cluster.yaml` for a full reference:
+See `config/clusters/example-cluster.yaml` for a full reference:
 
 ```yaml
-cluster_name: my-cluster-01
-site: site-a
+cluster_name: my-cluster-01        # required
+site: site-a                       # required
 
-# Set segment+vlan_id directly, or omit both to auto-allocate via VLAN Manager
+# Required — set segment+vlan_id directly, or omit both to auto-allocate via VLAN Manager
 segment: 10.0.5.0/24
 vlan_id: 105
 
-# vSphere port group for this cluster's VMs
+# Required — vSphere port group for this cluster's VMs
 vm_network: VLAN105-OCP
 
-# Optional: compute nodes (workers — infra nodes handle all workloads by default)
+# Optional — compute nodes (workers — infra nodes handle all workloads by default)
 # compute_ip_offsets: [8, 9, 10]   # 3 compute nodes at .8, .9, .10
 
-# Optional: ArgoCD hub registration (see section below)
+# Optional — ArgoCD hub registration (see below)
 # argocd_hub_api_url: https://api.hub-cluster.example.com:6443
 # argocd_hub_token: <sa-token>
 
-# Any key from defaults.yaml or the site profile can be overridden here
+# Optional — override any key from defaults.yaml or the site profile
 # openshift_install_bin: /opt/ocp-bin/openshift-install-4.21
 ```
 
@@ -222,9 +311,9 @@ Place these in `config/` before running — see
 paths, what each file looks like, the one env var):
 
 | File                                  | Required | Description                              |
-| ------------------------------------- | -------- | ----------------------------------------- |
-| `config/pull-secret.json`             | yes      | Red Hat / mirror registry pull secret     |
-| `config/ssh-public-key.pub`           | yes      | SSH public key baked into ignition        |
+| -------------------------------------- | -------- | ----------------------------------------- |
+| `config/pull-secret.json`             | **yes**  | Red Hat / mirror registry pull secret     |
+| `config/ssh-public-key.pub`           | **yes**  | SSH public key baked into ignition        |
 | `config/additional-trust-bundle.pem`  | no       | CA certificate for your mirror registry   |
 
 Set the vCenter password as an environment variable (name must match `vcenter_password_env` in the site profile) — the only input that isn't a file under `config/`:
@@ -237,36 +326,38 @@ export VSPHERE_PASSWORD="your-vcenter-password"
 
 ## Usage
 
+All flags work the same whether run via Docker (append after the image name) or natively (`python3 bootstrap.py ...`):
+
 ```bash
 # Full bootstrap — ignition + DNS + Terraform + CSR approval (+ ArgoCD if configured)
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml
+--config config/clusters/my-cluster-01.yaml
 
-# Generate configs only, no Terraform (dry-run / review)
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-terraform
+# Generate configs only, no Terraform (dry-run / review) — optional
+--config config/clusters/my-cluster-01.yaml --skip-terraform
 
-# Re-run Terraform only (ignition already exists)
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition --skip-dns
+# Re-run Terraform only (ignition already exists) — optional
+--config config/clusters/my-cluster-01.yaml --skip-ignition --skip-dns
 
-# Use a custom output directory
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --work-dir /tmp/ocp-dry-run
+# Use a custom output directory — optional
+--config config/clusters/my-cluster-01.yaml --work-dir /tmp/ocp-dry-run
 
 # Destroy a previously provisioned cluster
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --destroy
+--config config/clusters/my-cluster-01.yaml --destroy
 
-# Extend the CSR approval window to 60 minutes
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --csr-timeout 60
+# Extend the CSR approval window to 60 minutes — optional
+--config config/clusters/my-cluster-01.yaml --csr-timeout 60
 
-# Skip ArgoCD registration even if configured in the cluster YAML
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-argocd
+# Skip ArgoCD registration even if configured in the cluster YAML — optional
+--config config/clusters/my-cluster-01.yaml --skip-argocd
 ```
 
-Run `python3 bootstrap.py --help` for the full reference.
+Run `--help` for the full reference.
 
 ---
 
-## ArgoCD Hub Registration
+## ArgoCD Hub Registration (optional)
 
-When `argocd_hub_api_url` is set in the cluster config, the bootstrap tool automatically registers the newly provisioned spoke cluster into ArgoCD on the hub after the cluster is Available. No `argocd` CLI is required.
+When `argocd_hub_api_url` is set in the cluster config, the bootstrap tool automatically registers the newly provisioned spoke cluster into ArgoCD on the hub after the cluster is Available. No `argocd` CLI is required — this talks to the Kubernetes API directly.
 
 **How it works:**
 
@@ -277,11 +368,10 @@ When `argocd_hub_api_url` is set in the cluster config, the bootstrap tool autom
 
 The cluster Secret uses the `argocd.argoproj.io/secret-type: cluster` label — ArgoCD watches for these and automatically adds the cluster to its inventory (no project name needed; projects are separate from cluster registration).
 
-**Cluster config fields:**
+**Cluster config fields (all optional — feature is off unless `argocd_hub_api_url` is set):**
 
 ```yaml
-# Required
-argocd_hub_api_url: https://api.hub-cluster.example.com:6443
+argocd_hub_api_url: https://api.hub-cluster.example.com:6443   # required to enable the feature
 
 # Token — use one of:
 argocd_hub_token: <sa-token-plain-text>      # plain text in YAML (fine for private/disconnected repos)
@@ -298,12 +388,64 @@ The hub token must belong to a ServiceAccount with permission to create Secrets 
 
 ---
 
+## Alternative: run without Docker
+
+Not recommended for airgap (more moving parts to keep in sync manually), but works if you'd rather not use containers.
+
+### 1. Clone and install Python dependencies — required
+
+```bash
+git clone <repo-url>
+cd bootstrap-installer
+pip install -r requirements.txt
+```
+
+| Package    | Version  | Purpose                        |
+| ---------- | -------- | ------------------------------- |
+| `PyYAML`   | ≥ 6.0    | Config file parsing            |
+| `Jinja2`   | ≥ 3.1    | Template rendering             |
+| `requests` | ≥ 2.31   | DNS API + VLAN Manager calls   |
+
+### 2. Install binaries — required
+
+Fetch `terraform`, `oc`, and `openshift-install` yourself and put them on `PATH`:
+
+| Binary | Source |
+| --- | --- |
+| `terraform` | `https://releases.hashicorp.com/terraform/` (linux/amd64 zip) |
+| `oc`, `openshift-install` | your Red Hat / mirror registry — see [docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md) |
+
+```bash
+unzip terraform_*_linux_amd64.zip -d /usr/local/bin/
+chmod +x /usr/local/bin/terraform
+```
+
+No `argocd` CLI is needed anywhere — hub registration talks to the Kubernetes API directly (`ocp_bootstrap/argocd.py`).
+
+### 3. Terraform providers — required (unless using `--skip-terraform`)
+
+```bash
+cd vsphere/ && terraform providers mirror -platform=linux_amd64 providers/
+```
+
+Not committed to the repo (gitignored) — mirror them locally so `terraform init` never hits the public registry.
+
+### 4. Run
+
+```bash
+python3 bootstrap.py --config config/clusters/<name>.yaml
+```
+
+---
+
 ## Project Structure
 
 ```
 bootstrap-installer/
 ├── bootstrap.py                      # Entrypoint
+├── Dockerfile                        # Version-agnostic image (Python + app code only)
 ├── requirements.txt
+├── bin/                               # terraform / oc / openshift-install — gitignored, bind-mounted at runtime
 ├── clusters/                         # Cluster output (default work dir — git-tracked)
 │   └── <cluster-name>/
 │       ├── auth/                     # kubeconfig, kubeadmin-password (gitignored)
@@ -341,7 +483,7 @@ bootstrap-installer/
     ├── variables.tf
     ├── versions.tf
     ├── .terraform.lock.hcl           # Committed — pins provider versions
-    ├── providers/                    # Pre-downloaded provider zips (committed)
+    ├── providers/                    # Terraform provider mirror — gitignored, bind-mounted at runtime
     │   └── registry.terraform.io/
     │       ├── vmware/vsphere/
     │       ├── community-terraform-providers/ignition/
@@ -358,7 +500,7 @@ bootstrap-installer/
 From a `/24` segment (e.g. `10.0.5.0/24`) the default offsets produce:
 
 | IP                   | Role                                         |
-| -------------------- | -------------------------------------------- |
+| --------------------- | --------------------------------------------- |
 | 10.0.5.1 - 10.0.5.3 | Infra nodes (`*.apps` ingress)                |
 | 10.0.5.4 - 10.0.5.6 | Control plane (`api` / `api-int`)             |
 | 10.0.5.7             | Bootstrap (temporary, removed after install) |
@@ -385,118 +527,6 @@ python3 bootstrap.py --config config/clusters/cluster-b.yaml
 # Destroy only cluster B — cluster A is untouched
 python3 bootstrap.py --config config/clusters/cluster-b.yaml --destroy
 ```
-
----
-
-## Airgap / Disconnected Operation
-
-This repo is designed to run with **zero internet access** after the image
-is built and staged:
-
-- **Terraform providers** live in `vsphere/providers/` as packed zips for
-  `linux_amd64` (generated with `terraform providers mirror`) — gitignored,
-  bind-mounted at runtime, not baked into the image
-- At runtime the bootstrap tool writes a temporary `filesystem_mirror`
-  Terraform CLI config and sets `TF_CLI_CONFIG_FILE` — `terraform init` reads
-  providers locally, no registry calls are made
-- **Container image mirrors** are configured per site via `image_mirrors` in
-  the site profile and rendered into `install-config.yaml`
-
-To update providers when a new version is released (run on a connected
-machine, then carry `providers/` across the air gap same as `bin/`):
-
-```bash
-cd vsphere/
-terraform providers mirror -platform=linux_amd64 providers/
-```
-
-Full walkthrough, including staging `bin/` (terraform/oc/openshift-install)
-and moving everything across the air gap: [docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md).
-
----
-
-## Running with Docker (Recommended for Airgap)
-
-The image is **version-agnostic**: it contains the Python tool only —
-`terraform`, `oc`, `openshift-install`, and the Terraform provider mirror are
-bind-mounted at `docker run` from a host directory, not baked in. One image
-build, reused for every OCP release and Terraform version you'll ever need —
-no rebuild when a new version comes out. See
-[docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md) for the full staging +
-transfer walkthrough; short version below.
-
-### 1. Build the image
-
-```bash
-docker build --platform linux/amd64 -t bootstrap-installer:latest .
-```
-
-`--platform linux/amd64` required on Apple Silicon / non-x86-64 build hosts —
-otherwise image inherits host arch and dies at runtime with
-`exec /usr/local/bin/python3: exec format error` on the amd64 vsphere target.
-
-### 2. Stage binaries (internet-connected machine)
-
-```
-bin/
-  openshift-install-4.20    ← from your mirror (linux/amd64)
-  oc                        ← from OCP client tarball (linux/amd64)
-  terraform                 ← from releases.hashicorp.com (linux/amd64)
-```
-
-```bash
-cd vsphere/ && terraform providers mirror -platform=linux_amd64 providers/
-```
-
-### 3. Transfer to airgap environment
-
-```bash
-# Save on internet-connected machine
-docker save bootstrap-installer:latest | gzip > bootstrap-installer.tar.gz
-
-# Copy the tar, bin/, and vsphere/providers/ to the airgap bastion host,
-# then load the image there
-docker load < bootstrap-installer.tar.gz
-```
-
-### 4. Run in the airgap environment
-
-Mount `config/` (cluster YAMLs + secrets), `clusters/` (output artifacts),
-`bin/` (terraform/oc/openshift-install), and `vsphere/providers/` (provider
-mirror) as volumes:
-
-```bash
-docker run --rm \
-  -e VSPHERE_PASSWORD="your-vcenter-password" \
-  -v $(pwd)/config:/app/config \
-  -v $(pwd)/clusters:/app/clusters \
-  -v $(pwd)/bin:/opt/ocp-bin:ro \
-  -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
-  bootstrap-installer:latest --config config/clusters/<name>.yaml
-```
-
-All `bootstrap.py` flags work as normal:
-
-```bash
-# Generate configs only (no VMs)
-docker run --rm -e VSPHERE_PASSWORD="..." \
-  -v $(pwd)/config:/app/config -v $(pwd)/clusters:/app/clusters \
-  -v $(pwd)/bin:/opt/ocp-bin:ro -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
-  bootstrap-installer:latest --config config/clusters/<name>.yaml --skip-terraform
-
-# Destroy a cluster
-docker run --rm -e VSPHERE_PASSWORD="..." \
-  -v $(pwd)/config:/app/config -v $(pwd)/clusters:/app/clusters \
-  -v $(pwd)/bin:/opt/ocp-bin:ro -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
-  bootstrap-installer:latest --config config/clusters/<name>.yaml --destroy
-```
-
-To move to a new OCP or Terraform version later: drop the new binary in
-`bin/` on the host (re-run the provider mirror step if the Terraform major
-version changed) and run the same container again — no rebuild, no new image
-tag.
-
-Place `config/pull-secret.json`, `config/ssh-public-key.pub`, and (if needed) `config/additional-trust-bundle.pem` on the bastion host before running — they are mounted in via the `config/` volume and are never baked into the image. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ---
 
