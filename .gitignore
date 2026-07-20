@@ -15,8 +15,10 @@ venv/
 *.tfstate.backup
 tfplan
 # Note: .terraform.lock.hcl is intentionally NOT ignored — commit it for reproducibility
-# Note: vsphere/providers/ is intentionally NOT ignored — provider binaries are committed
-#       for disconnected/airgap environments (terraform init -plugin-dir=./providers)
+
+# Terraform provider mirror — not committed, bind-mounted at runtime (see
+# docs/BUILD_AND_AIRGAP.md). Populate with `terraform providers mirror`.
+vsphere/providers/
 
 # Terraform state in the vsphere working dir (the per-cluster states live in clusters/ and ARE tracked)
 vsphere/terraform.tfstate
@@ -26,8 +28,10 @@ vsphere/terraform.tfvars
 # Generated at runtime by bootstrap tool (filesystem_mirror CLI config)
 **/.providers.tfrc
 
-# Binaries — utils_bin/ is intentionally NOT ignored — large files are tracked via Git LFS
-# (.gitattributes: utils_bin/* filter=lfs diff=lfs merge=lfs -text)
+# Vendored binaries (terraform, oc, openshift-install-*) — never committed,
+# bind-mounted at runtime onto /opt/ocp-bin (see docs/BUILD_AND_AIRGAP.md)
+bin/
+utils_bin/
 
 # Sensitive config files — drop these in config/ but never commit them
 config/pull-secret.json

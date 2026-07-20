@@ -1,8 +1,11 @@
 .git
 .claude
-clusters/*/auth
-clusters/**/*.log
+clusters
+bin
+utils_bin
+vsphere/providers
 config/pull-secret.json
+config/ssh-public-key.pub
 config/additional-trust-bundle.pem
 __pycache__
 *.pyc

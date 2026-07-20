@@ -65,7 +65,6 @@ The tool validates all required binaries at startup before any provisioning work
 ```bash
 git clone <repo-url>
 cd bootstrap-installer
-git lfs pull          # download pre-committed binaries from utils_bin/
 pip install -r requirements.txt
 ```
 
@@ -79,26 +78,23 @@ Python packages required (`requirements.txt`):
 
 ### 2. Install binaries
 
-Pre-built binaries for the target Linux environment are committed under `utils_bin/` (tracked with Git LFS):
+None of `terraform`, `oc`, or `openshift-install` are committed to this repo
+— none of them are version-pinned by the tool, so you fetch whichever
+versions you need and put them on `PATH` yourself (typically on the bastion
+host running the bootstrap tool):
 
-| File                                    | Binary       | Version      |
-| --------------------------------------- | ------------ | ------------ |
-| `utils_bin/argocd-linux-amd64`          | `argocd` CLI | see filename |
-| `utils_bin/terraform_*_linux_amd64.zip` | `terraform`  | see filename |
-
-Copy or symlink these to a directory on your `PATH` on the machine running the bootstrap tool (typically the bastion host):
+| Binary | Source |
+|---|---|
+| `terraform` | `https://releases.hashicorp.com/terraform/` (linux/amd64 zip) |
+| `oc`, `openshift-install` | your Red Hat / mirror registry — see [docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md) |
 
 ```bash
-# ArgoCD CLI
-cp utils_bin/argocd-linux-amd64 /usr/local/bin/argocd
-chmod +x /usr/local/bin/argocd
-
-# Terraform — extract the zip
-unzip utils_bin/terraform_*_linux_amd64.zip -d /usr/local/bin/
+unzip terraform_*_linux_amd64.zip -d /usr/local/bin/
 chmod +x /usr/local/bin/terraform
 ```
 
-`openshift-install` and `oc` must be obtained separately from your Red Hat mirror and placed on `PATH`.
+No `argocd` CLI is needed anywhere — hub registration talks to the
+Kubernetes API directly (`ocp_bootstrap/argocd.py`).
 
 ### 3. Terraform providers
 
@@ -394,67 +390,89 @@ python3 bootstrap.py --config config/clusters/cluster-b.yaml --destroy
 
 ## Airgap / Disconnected Operation
 
-This repo is designed to run with **zero internet access** after cloning:
+This repo is designed to run with **zero internet access** after the image
+is built and staged:
 
-- **Terraform providers** are committed in `vsphere/providers/` as packed zips for `linux_amd64` (generated with `terraform providers mirror`)
-- At runtime the bootstrap tool writes a temporary `filesystem_mirror` Terraform CLI config and sets `TF_CLI_CONFIG_FILE` — `terraform init` reads providers locally, no registry calls are made
-- **Container image mirrors** are configured per site via `image_mirrors` in the site profile and rendered into `install-config.yaml`
+- **Terraform providers** live in `vsphere/providers/` as packed zips for
+  `linux_amd64` (generated with `terraform providers mirror`) — gitignored,
+  bind-mounted at runtime, not baked into the image
+- At runtime the bootstrap tool writes a temporary `filesystem_mirror`
+  Terraform CLI config and sets `TF_CLI_CONFIG_FILE` — `terraform init` reads
+  providers locally, no registry calls are made
+- **Container image mirrors** are configured per site via `image_mirrors` in
+  the site profile and rendered into `install-config.yaml`
 
-To update providers when a new version is released (run on a connected machine, then commit):
+To update providers when a new version is released (run on a connected
+machine, then carry `providers/` across the air gap same as `bin/`):
 
 ```bash
 cd vsphere/
 terraform providers mirror -platform=linux_amd64 providers/
-git add providers/ .terraform.lock.hcl
-git commit -m "Update Terraform providers to <version>"
 ```
+
+Full walkthrough, including staging `bin/` (terraform/oc/openshift-install)
+and moving everything across the air gap: [docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md).
 
 ---
 
 ## Running with Docker (Recommended for Airgap)
 
-Packaging as a container image bundles Python, all binaries, and Terraform providers into a single transferable artifact — no manual dependency installation on the bastion host.
+The image is **version-agnostic**: it contains the Python tool only —
+`terraform`, `oc`, `openshift-install`, and the Terraform provider mirror are
+bind-mounted at `docker run` from a host directory, not baked in. One image
+build, reused for every OCP release and Terraform version you'll ever need —
+no rebuild when a new version comes out. See
+[docs/BUILD_AND_AIRGAP.md](docs/BUILD_AND_AIRGAP.md) for the full staging +
+transfer walkthrough; short version below.
 
-### 1. Prepare OCP binaries (internet-connected machine)
-
-The `openshift-install` and `oc` binaries are not committed to this repo. Download them from your mirror registry and place them in `bin/` at the repo root before building:
-
-```
-bin/
-  openshift-install-4.20    ← from your mirror (linux/amd64)
-  oc                        ← from OCP client tarball (linux/amd64)
-```
-
-### 2. Build the image
+### 1. Build the image
 
 ```bash
-docker build --platform linux/amd64 -t ocp-bootstrap:4.20 .
+docker build --platform linux/amd64 -t bootstrap-installer:latest .
 ```
 
 `--platform linux/amd64` required on Apple Silicon / non-x86-64 build hosts —
 otherwise image inherits host arch and dies at runtime with
 `exec /usr/local/bin/python3: exec format error` on the amd64 vsphere target.
 
+### 2. Stage binaries (internet-connected machine)
+
+```
+bin/
+  openshift-install-4.20    ← from your mirror (linux/amd64)
+  oc                        ← from OCP client tarball (linux/amd64)
+  terraform                 ← from releases.hashicorp.com (linux/amd64)
+```
+
+```bash
+cd vsphere/ && terraform providers mirror -platform=linux_amd64 providers/
+```
+
 ### 3. Transfer to airgap environment
 
 ```bash
 # Save on internet-connected machine
-docker save ocp-bootstrap:4.20 | gzip > ocp-bootstrap-4.20.tar.gz
+docker save bootstrap-installer:latest | gzip > bootstrap-installer.tar.gz
 
-# Copy tar to airgap bastion host, then load it there
-docker load < ocp-bootstrap-4.20.tar.gz
+# Copy the tar, bin/, and vsphere/providers/ to the airgap bastion host,
+# then load the image there
+docker load < bootstrap-installer.tar.gz
 ```
 
 ### 4. Run in the airgap environment
 
-Mount `config/` (cluster YAMLs + secrets) and `clusters/` (output artifacts) as volumes so they persist outside the container:
+Mount `config/` (cluster YAMLs + secrets), `clusters/` (output artifacts),
+`bin/` (terraform/oc/openshift-install), and `vsphere/providers/` (provider
+mirror) as volumes:
 
 ```bash
 docker run --rm \
   -e VSPHERE_PASSWORD="your-vcenter-password" \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/clusters:/app/clusters \
-  ocp-bootstrap:4.20 --config config/clusters/<name>.yaml
+  -v $(pwd)/bin:/opt/ocp-bin:ro \
+  -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml
 ```
 
 All `bootstrap.py` flags work as normal:
@@ -463,13 +481,20 @@ All `bootstrap.py` flags work as normal:
 # Generate configs only (no VMs)
 docker run --rm -e VSPHERE_PASSWORD="..." \
   -v $(pwd)/config:/app/config -v $(pwd)/clusters:/app/clusters \
-  ocp-bootstrap:4.20 --config config/clusters/<name>.yaml --skip-terraform
+  -v $(pwd)/bin:/opt/ocp-bin:ro -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml --skip-terraform
 
 # Destroy a cluster
 docker run --rm -e VSPHERE_PASSWORD="..." \
   -v $(pwd)/config:/app/config -v $(pwd)/clusters:/app/clusters \
-  ocp-bootstrap:4.20 --config config/clusters/<name>.yaml --destroy
+  -v $(pwd)/bin:/opt/ocp-bin:ro -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml --destroy
 ```
+
+To move to a new OCP or Terraform version later: drop the new binary in
+`bin/` on the host (re-run the provider mirror step if the Terraform major
+version changed) and run the same container again — no rebuild, no new image
+tag.
 
 Place `config/pull-secret.json`, `config/ssh-public-key.pub`, and (if needed) `config/additional-trust-bundle.pem` on the bastion host before running — they are mounted in via the `config/` volume and are never baked into the image. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

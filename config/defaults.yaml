@@ -62,19 +62,24 @@ image_mirrors:
 #   config/additional-trust-bundle.pem    (optional, self-signed mirror CA)
 
 # --- Tool paths --------------------------------------------------------------
-# Default OCP version's installer binary. Image can carry multiple
-# openshift-install-<version> binaries (see Dockerfile) — pick another version
-# per site/cluster by overriding openshift_install_bin, no rebuild needed as
-# long as that version's binary was baked in.
+# terraform / oc / openshift-install are NOT baked into the image — they're
+# bind-mounted at `docker run` from a host bin/ dir onto /opt/ocp-bin (see
+# docs/BUILD_AND_AIRGAP.md). This is what makes one image work for any
+# Terraform version and any OCP release: swap the file(s) on the host, no
+# rebuild.
+#
+# Drop as many openshift-install-<version> binaries in that host dir as you
+# need concurrently and point each site/cluster at the one it wants:
 openshift_install_bin: /opt/ocp-bin/openshift-install-4.20
-terraform_bin: /usr/local/bin/terraform
+terraform_bin: /opt/ocp-bin/terraform
 # terraform_dir defaults to the vsphere/ folder inside the cloned repo (auto-resolved).
 # Override here only if you keep the Terraform code somewhere else.
 # terraform_dir: /opt/ocp-terraform
-# Local provider mirror for disconnected environments.
-# Relative paths are resolved against terraform_dir (default: vsphere/ in this repo).
-# ./providers resolves to vsphere/providers/ which is committed to the repo —
-# no internet access needed after cloning.
+# Local provider mirror for disconnected environments — also bind-mounted at
+# runtime (vsphere/providers/ is gitignored, not committed). Relative paths
+# are resolved against terraform_dir. Populate on a connected build host with
+# `terraform providers mirror` and mount the result read-only; see
+# docs/BUILD_AND_AIRGAP.md.
 terraform_plugin_dir: ./providers
 
 # --- vSphere tag guard -------------------------------------------------------

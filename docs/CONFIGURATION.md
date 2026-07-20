@@ -96,11 +96,16 @@ docker run --rm \
   -e VSPHERE_PASSWORD="your-vcenter-password" \
   -v $(pwd)/config:/app/config \
   -v $(pwd)/clusters:/app/clusters \
-  ocp-bootstrap:4.20 --config config/clusters/<name>.yaml
+  -v $(pwd)/bin:/opt/ocp-bin:ro \
+  -v $(pwd)/vsphere/providers:/app/vsphere/providers:ro \
+  bootstrap-installer:latest --config config/clusters/<name>.yaml
 ```
 
-One volume (`config/`) carries every file input; one env var carries the one
-secret that can't live on disk. Nothing else to wire up.
+`config/` carries every file input; one env var carries the one secret that
+can't live on disk. `bin/` and `vsphere/providers/` carry the version-specific
+binaries (terraform/oc/openshift-install) and the Terraform provider mirror —
+the image itself has no version baked in, see
+[BUILD_AND_AIRGAP.md](BUILD_AND_AIRGAP.md).
 
 ## vSphere tag guard
 

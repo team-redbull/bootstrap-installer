@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-Automated OpenShift UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime. OCP version is config-driven (`openshift_install_bin` per site/cluster); the image can carry multiple `openshift-install-<version>` binaries so switching versions needs no rebuild or code change.
+Automated OpenShift UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime. The container image is version-agnostic: `terraform`, `oc`, and `openshift-install` are never baked in, only bind-mounted at `docker run` from a host `bin/` dir (see `docs/BUILD_AND_AIRGAP.md`). OCP version is config-driven (`openshift_install_bin` per site/cluster) — one image build serves every OCP release and Terraform version; switching is a file drop on the host, no rebuild or code change.
 
 ## Running the Tool
 
@@ -73,7 +73,7 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 
 ### Terraform (`vsphere/`)
 
-Root module with three child modules: `vm/` (all node types), `dns_a_record/` (node A+PTR records), `api_a_record/` (api/api-int records). Per-cluster state is isolated via `-state=clusters/<name>/terraform.tfstate`. Providers are committed in `vsphere/providers/` — no registry access needed. At runtime, `terraform.py` writes a temporary `filesystem_mirror` CLI config and sets `TF_CLI_CONFIG_FILE`.
+Root module with three child modules: `vm/` (all node types), `dns_a_record/` (node A+PTR records), `api_a_record/` (api/api-int records). Per-cluster state is isolated via `-state=clusters/<name>/terraform.tfstate`. Providers are NOT baked into the image or committed — `vsphere/providers/` is gitignored and bind-mounted at runtime (see `docs/BUILD_AND_AIRGAP.md`), keeping the image agnostic to Terraform version. At runtime, `terraform.py` writes a temporary `filesystem_mirror` CLI config and sets `TF_CLI_CONFIG_FILE`.
 
 ### Cluster output (`clusters/<name>/`)
 
