@@ -1,0 +1,37 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unused-code:
+    name: Unused code
+    runs-on: ubuntu-latest
+    steps:
+      # LFS objects (utils_bin/*) are not fetched: no check needs them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11" # the image's (Dockerfile)
+
+      # requirements.txt too: deptry maps an import to its package (yaml -> PyYAML)
+      # from the installed metadata.
+      - name: Install
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Unused imports and variables (ruff)
+        run: ruff check --select F401,F841 .
+
+      - name: Unused code (vulture)
+        run: vulture bootstrap.py ocp_bootstrap
+
+      - name: Unused or missing dependencies (deptry)
+        run: deptry .

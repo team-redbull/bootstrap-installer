@@ -29,6 +29,14 @@ Required env var (name defined in site profile as `vcenter_password_env`):
 export VSPHERE_PASSWORD="..."
 ```
 
+## Checks
+
+CI (`.github/workflows/checks.yml`) fails on unused code or dependencies. Run it before pushing (README, "Checks"):
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry .
+```
+
 ## Architecture
 
 ### Execution flow (`ocp_bootstrap/cli.py`)

@@ -1,0 +1,5 @@
+# Checks only, never installed in the image (README, "Checks"; .github/workflows/checks.yml).
+# Pinned exactly: a new release can move findings with no change in this repo.
+ruff==0.17.6
+vulture==2.16
+deptry==0.25.1

@@ -302,12 +302,27 @@ The hub token must belong to a ServiceAccount with permission to create Secrets 
 
 ---
 
+## Checks
+
+CI (`.github/workflows/checks.yml`, on every pull request and every push to `main`) fails on unused code: an unused import or local variable (ruff F401/F841), an unused function, class, method or attribute (vulture), and a package `requirements.txt` declares that nothing imports, or an import it does not declare (deptry). Run the same before pushing:
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt   # deptry reads the installed packages
+ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry .
+```
+
+Fix a finding by deleting what is unused; code reached in a way vulture cannot see (by name, from a template) goes in `ignore_names` under `[tool.vulture]` in a `pyproject.toml`, with the reason. The tools are pinned exactly in `requirements-dev.txt`, since a new release can report new findings on unchanged code.
+
+---
+
 ## Project Structure
 
 ```
 bootstrap-installer/
+├── .github/workflows/checks.yml      # CI: unused code (see Checks)
 ├── bootstrap.py                      # Entrypoint
 ├── requirements.txt
+├── requirements-dev.txt              # Check tools, pinned (not in the image)
 ├── clusters/                         # Cluster output (default work dir — git-tracked)
 │   └── <cluster-name>/
 │       ├── auth/                     # kubeconfig, kubeadmin-password (gitignored)
