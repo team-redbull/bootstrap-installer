@@ -501,3 +501,9 @@ oc get clusteroperators
 Once all nodes are `Ready` and all cluster operators are `Available`, proceed with Day2: install the OpenShift GitOps operator and point ArgoCD at your GitOps repository to manage infra labeling, LDAP, MCE, additional operators, and everything else.
 
 If `argocd_hub_api_url` was set in the cluster config, the cluster is already registered in your hub ArgoCD — check Settings → Clusters in the ArgoCD UI.
+
+## License
+
+Copyright (c) 2026 the Authors listed in [LICENSE](LICENSE). All rights reserved.
+This repository is visible for viewing only: copying, running, modifying or using it
+in any way requires written permission from all of the Authors.
