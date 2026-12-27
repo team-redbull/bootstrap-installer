@@ -26,6 +26,9 @@ vsphere/terraform.tfvars
 # Generated at runtime by bootstrap tool (filesystem_mirror CLI config)
 **/.providers.tfrc
 
+# OCP binaries the image bakes in (Dockerfile; scripts/fetch_binaries.sh) — never committed
+/bin/
+
 # Binaries — utils_bin/ is intentionally NOT ignored — large files are tracked via Git LFS
 # (.gitattributes: utils_bin/* filter=lfs diff=lfs merge=lfs -text)
 
