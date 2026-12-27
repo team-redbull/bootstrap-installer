@@ -10,6 +10,11 @@ Two machines involved:
 The Dockerfile bakes in everything the tool needs so the air-gapped host
 never fetches anything at runtime.
 
+`scripts/fetch_binaries.sh <version>...` does this whole step (e.g.
+`scripts/fetch_binaries.sh 4.20.51 4.21.40`), checking every download against
+its published sha256. CI runs it too: `.github/workflows/image.yml` publishes
+`ghcr.io/team-redbull/bootstrap-installer` on every push to `main`. By hand:
+
 ```bash
 mkdir -p bin
 ```
@@ -27,8 +32,8 @@ image. Switching versions later is a config change
 (`openshift_install_bin` in `config/sites/<site>.yaml` or
 `config/clusters/<cluster>.yaml`), no rebuild.
 
-`terraform` and `argocd` are already vendored in `utils_bin/` (Git LFS) —
-nothing to fetch for those.
+`terraform` is already vendored in `utils_bin/` (Git LFS, `git lfs pull`) —
+nothing to fetch for it. No `argocd` CLI: ArgoCD hub registration runs through `oc`.
 
 ## 2. Build the image
 
@@ -43,7 +48,7 @@ image has no version baked into its name.
 or any non-x86-64 host.** Target vSphere hosts are x86-64; without this flag
 Docker builds for the host's native arch and the container fails at runtime
 with `exec /usr/local/bin/python3: exec format error`. All vendored binaries
-(`bin/oc`, `bin/openshift-install-*`, `utils_bin/terraform`, `utils_bin/argocd`)
+(`bin/oc`, `bin/openshift-install-*`, `utils_bin/terraform`)
 are already amd64 — only the base Python image arch was wrong.
 
 ## 3. Export the image

@@ -83,16 +83,13 @@ Pre-built binaries for the target Linux environment are committed under `utils_b
 
 | File                                    | Binary       | Version      |
 | --------------------------------------- | ------------ | ------------ |
-| `utils_bin/argocd-linux-amd64`          | `argocd` CLI | see filename |
 | `utils_bin/terraform_*_linux_amd64.zip` | `terraform`  | see filename |
+
+No `argocd` CLI is needed: ArgoCD hub registration runs through `oc`.
 
 Copy or symlink these to a directory on your `PATH` on the machine running the bootstrap tool (typically the bastion host):
 
 ```bash
-# ArgoCD CLI
-cp utils_bin/argocd-linux-amd64 /usr/local/bin/argocd
-chmod +x /usr/local/bin/argocd
-
 # Terraform — extract the zip
 unzip utils_bin/terraform_*_linux_amd64.zip -d /usr/local/bin/
 chmod +x /usr/local/bin/terraform
@@ -430,9 +427,15 @@ git commit -m "Update Terraform providers to <version>"
 
 Packaging as a container image bundles Python, all binaries, and Terraform providers into a single transferable artifact — no manual dependency installation on the bastion host.
 
+### Prebuilt image (CI)
+
+Every push to `main` builds and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` (`.github/workflows/image.yml`, linux/amd64), with one `openshift-install-<major.minor>` per release in the workflow's `OCP_VERSIONS`. Mirror that image instead of building one; the job summary of each run lists its tags and digest. Every release in `OCP_VERSIONS` must also be in the air-gapped mirror: `openshift-install` installs the release it was built from.
+
+To build by hand instead, follow the steps below.
+
 ### 1. Prepare OCP binaries (internet-connected machine)
 
-The `openshift-install` and `oc` binaries are not committed to this repo. Download them from your mirror registry and place them in `bin/` at the repo root before building:
+The `openshift-install` and `oc` binaries are not committed to this repo. `scripts/fetch_binaries.sh 4.20.51` downloads them from mirror.openshift.com (checked against its sha256sum.txt), along with the terraform zip the Dockerfile copies. Or download them from your mirror registry and place them in `bin/` at the repo root before building:
 
 ```
 bin/

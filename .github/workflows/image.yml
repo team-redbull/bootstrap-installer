@@ -1,0 +1,92 @@
+name: image
+
+# Builds the installer image and publishes it as ghcr.io/team-redbull/bootstrap-installer,
+# the image upi-provisioning-worker's create-upi-cluster Jobs run (its `installer.image`).
+# The Dockerfile COPYs binaries this repo does not hold; scripts/fetch_binaries.sh
+# downloads them first, each checked against its published sha256.
+#
+#   push to main         -> :<short sha> and :latest
+#   pull request         -> built, nothing pushed
+#   Run workflow, branch -> :<branch>-<short sha>
+#
+# linux/amd64 only: the vSphere targets are x86-64.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/team-redbull/bootstrap-installer
+  # The OpenShift releases baked in: bin/openshift-install-<major.minor> for each
+  # (config/defaults.yaml runs openshift-install-4.20), bin/oc from the last one.
+  # openshift-install installs the release it was built from, so every version here
+  # must also be in the air-gapped environment's mirror.
+  OCP_VERSIONS: "4.20.51"
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # LFS objects (utils_bin/*) are not fetched: fetch_binaries.sh downloads
+      # terraform and checks it against the LFS pointer instead.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the binaries the Dockerfile copies
+        run: scripts/fetch_binaries.sh $OCP_VERSIONS
+
+      - name: Tags
+        id: tags
+        run: |
+          sha="$(git rev-parse --short=7 HEAD)"
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            tags="$IMAGE:$sha $IMAGE:latest"
+          else
+            slug="$(printf '%s' "$GITHUB_REF_NAME" | tr -c 'a-zA-Z0-9' '-' | tr 'A-Z' 'a-z' | sed 's/-\+/-/g; s/^-//; s/-$//')"
+            tags="$IMAGE:$slug-$sha"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          args=()
+          for tag in $TAGS; do args+=(--tag "$tag"); done
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.description=bootstrap-installer, openshift-install $OCP_VERSIONS" \
+            "${args[@]}" .
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in $TAGS; do docker push "$tag"; done
+          docker logout ghcr.io
+          first="${TAGS%% *}"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$first")"
+          {
+            echo "### Pushed"
+            for tag in $TAGS; do echo "- \`$tag\`"; done
+            echo "- digest: \`${digest#*@}\`"
+            echo "- openshift-install: $OCP_VERSIONS"
+          } >> "$GITHUB_STEP_SUMMARY"

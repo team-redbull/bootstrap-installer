@@ -10,17 +10,17 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Terraform (committed binary for linux/amd64)
+# Terraform (linux/amd64; Git LFS in utils_bin/ — `git lfs pull`, or
+# scripts/fetch_binaries.sh, which downloads the same file and checks it)
 COPY utils_bin/terraform_1.14.6_linux_amd64.zip /tmp/
 RUN unzip /tmp/terraform_1.14.6_linux_amd64.zip -d /usr/local/bin/ \
     && chmod +x /usr/local/bin/terraform \
     && rm /tmp/terraform_1.14.6_linux_amd64.zip
 
-# ArgoCD (committed binary)
-COPY utils_bin/argocd-linux-amd64 /usr/local/bin/argocd
-RUN chmod +x /usr/local/bin/argocd
+# No argocd CLI: ArgoCD hub registration (ocp_bootstrap/argocd.py) runs through `oc`.
 
-# OCP binaries — download from your mirror and place in bin/ before building.
+# OCP binaries — download from your mirror and place in bin/ before building
+# (scripts/fetch_binaries.sh <version>... does it from mirror.openshift.com).
 # Drop one openshift-install-<version> per OCP version you need (e.g.
 # bin/openshift-install-4.20, bin/openshift-install-4.21) plus bin/oc.
 # All get baked into the image; switching versions is just a config change

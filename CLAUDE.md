@@ -37,6 +37,10 @@ pip install -r requirements.txt -r requirements-dev.txt
 ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry .
 ```
 
+## Image
+
+`.github/workflows/image.yml` builds the image (linux/amd64) and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` on every push to `main`; a pull request only builds it. `scripts/fetch_binaries.sh <ocp-version>...` first puts the binaries the Dockerfile copies in place (`bin/openshift-install-<major.minor>`, `bin/oc`, the terraform zip), each checked against its published sha256. The workflow's `OCP_VERSIONS` decides which `openshift-install` binaries the image carries.
+
 ## Architecture
 
 ### Execution flow (`ocp_bootstrap/cli.py`)
