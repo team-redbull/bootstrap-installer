@@ -74,11 +74,13 @@ def validate_prerequisites(
     checks = []
 
     if not getattr(args, "skip_ignition", False):
-        checks.append(
-            ("openshift-install", profile.get("openshift_install_bin", "openshift-install-4.20"))
-        )
+        checks.append(("openshift-install", profile["openshift_install_bin"]))
+        if str(profile.get("cni")).lower() == "cilium":
+            checks.append(("helm (renders Cilium)", profile.get("helm_bin", "helm")))
     if not getattr(args, "skip_terraform", False):
         checks.append(("terraform", profile.get("terraform_bin", "terraform")))
+        if not getattr(args, "destroy", False):
+            checks.append(("nsupdate (terraform's DNS records)", "nsupdate"))
 
     need_oc = (
         not getattr(args, "skip_csr", False) and not getattr(args, "skip_terraform", False)

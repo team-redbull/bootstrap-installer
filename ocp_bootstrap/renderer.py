@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 from jinja2 import Environment, FileSystemLoader
 
+from .cni import CILIUM, network_type
 from .constants import PULL_SECRET_FILE, SSH_PUBLIC_KEY_FILE, TEMPLATES_DIR, TRUST_BUNDLE_FILE
 
 
@@ -50,6 +51,7 @@ def build_template_context(
         "ssh_key": ssh_key,
         "additional_trust_bundle": additional_trust_bundle,
         "vcenter_password": profile.get("vcenter_password", ""),
+        "network_type": network_type(profile),
         # Networking defaults — override in site profile if needed
         "cluster_network_cidr": profile.get("cluster_network_cidr", "10.132.0.0/14"),
         "cluster_network_host_prefix": profile.get("cluster_network_host_prefix", 23),
@@ -87,10 +89,11 @@ def render_templates(
     outputs["terraform.tfvars"] = out_path
     logger.info(f"Rendered terraform.tfvars -> {out_path}")
 
-    # v4InternalSubnet manifest (injected after create manifests)
-    out_path = cluster_dir / "v4-internal-subnet.yaml"
-    out_path.write_text(env.get_template("v4-internal-subnet.yaml.j2").render(ctx))
-    outputs["v4-internal-subnet"] = out_path
-    logger.info(f"Rendered v4-internal-subnet.yaml -> {out_path}")
+    # The network plugin's input (injected after create manifests)
+    name = "cilium-values.yaml" if ctx["network_type"] == CILIUM else "v4-internal-subnet.yaml"
+    out_path = cluster_dir / name
+    out_path.write_text(env.get_template(f"{name}.j2").render(ctx))
+    outputs["cni"] = out_path
+    logger.info(f"Rendered {name} -> {out_path}")
 
     return outputs

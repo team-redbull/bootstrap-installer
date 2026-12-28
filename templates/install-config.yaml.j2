@@ -6,7 +6,7 @@ platform:
   none: {}
 pullSecret: '{{ pull_secret }}'
 networking:
-  networkType: OVNKubernetes
+  networkType: {{ network_type }}
   clusterNetwork:
   - cidr: {{ cluster_network_cidr }}
     hostPrefix: {{ cluster_network_host_prefix }}

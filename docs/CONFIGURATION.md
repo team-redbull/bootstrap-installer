@@ -78,6 +78,11 @@ Note: the vSphere Terraform provider itself (`vsphere/main.tf`) still sets
 `allow_unverified_ssl = true` unconditionally — a separate, pre-existing gap
 not addressed here.
 
+## OpenShift version and network plugin
+
+`openshift_version`, `vm_templates`, `cni`, `cilium_image_registry` and `cilium_values`:
+see [VERSIONS_AND_CNI.md](VERSIONS_AND_CNI.md).
+
 ## The one env var
 
 ```bash

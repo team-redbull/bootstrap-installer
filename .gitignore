@@ -40,6 +40,10 @@ config/additional-trust-bundle.pem
 # Cluster output lives in clusters/<name>/ (default work dir is inside this repo).
 # Credentials are excluded; everything else (tfstate, ignition, configs) is tracked
 # so clusters can be resumed from another machine after a git clone.
-clusters/*/auth/          # kubeconfig + kubeadmin-password
-clusters/*/*.log          # runtime logs (large, not useful to track)
-clusters/*/install/       # openshift-install working dir (large, regeneratable)
+# (git allows no comment after a pattern: it would be part of the pattern.)
+# kubeconfig + kubeadmin-password
+clusters/*/auth/
+# runtime logs (large, not useful to track)
+clusters/*/*.log
+# openshift-install working dir (large, regeneratable)
+clusters/*/install/

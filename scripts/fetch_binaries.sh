@@ -2,15 +2,17 @@
 # Puts the binaries the Dockerfile COPYs, and this repo does not hold, in place:
 #
 #   bin/openshift-install-<major.minor>  one per OpenShift version given
-#   bin/oc                               from the LAST version given
+#   bin/oc                               from the LAST version given (give the newest last)
+#   bin/helm                             renders the Cilium chart (cilium/)
 #   utils_bin/terraform_<v>_linux_amd64.zip  the version the Dockerfile names
 #
 # Every download is checked against its published sha256 (mirror.openshift.com's
 # sha256sum.txt, HashiCorp's SHA256SUMS); terraform's also against the Git LFS
-# pointer committed in utils_bin/, so the image gets the same bytes as before.
+# pointer committed in utils_bin/, so the image gets the same bytes as before, and
+# helm's against the sha256 pinned below.
 # linux/amd64 only, like the image.
 #
-# Usage (repo root): scripts/fetch_binaries.sh 4.20.51 [4.21.40 ...]
+# Usage (repo root): scripts/fetch_binaries.sh 4.20.51 [4.22.27 5.0.6 ...]
 # The CI image workflow runs it with its OCP_VERSIONS.
 set -euo pipefail
 
@@ -21,6 +23,8 @@ fi
 
 OCP_MIRROR="https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp"
 HASHICORP="https://releases.hashicorp.com/terraform"
+HELM="helm-v3.19.0-linux-amd64.tar.gz"
+HELM_SHA256="a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -57,6 +61,12 @@ for version in "$@"; do
   mv "$work/oc" bin/oc
   rm -f "$work"/*.tar.gz
 done
+
+echo "${HELM%.tar.gz}"
+fetch "https://get.helm.sh/$HELM" "$work/$HELM"
+printf '%s  %s\n' "$HELM_SHA256" "$work/$HELM" | sha256sum --check --quiet -
+tar -xzf "$work/$HELM" -C "$work" linux-amd64/helm
+mv "$work/linux-amd64/helm" bin/helm
 
 # Terraform: the version is the one the Dockerfile COPYs, so the two cannot disagree.
 zip="$(grep -oE 'terraform_[0-9]+\.[0-9]+\.[0-9]+_linux_amd64\.zip' Dockerfile | head -n1)"

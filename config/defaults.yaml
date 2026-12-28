@@ -38,6 +38,15 @@ compute_disk_size: 120           # GB
 
 bootstrap_disk_size: 100         # GB
 
+# --- OpenShift version and network plugin ------------------------------------
+# Usually set per site or per cluster. The version is a minor IN QUOTES (YAML reads
+# 4.20 as 4.2): "4.20", "4.21", "4.22" or "5.0". It picks openshift-install-<version>
+# from the image and the RHCOS template from the site's vm_templates.
+# openshift_version: "4.20"      # the default
+# cni: OVNKubernetes             # the default; or Cilium
+# cilium_image_registry: mirror.registry.example.local:5000   # required with Cilium: holds cilium/*
+# cilium_values: {}              # Helm values merged on top of templates/cilium-values.yaml.j2
+
 # --- OpenShift cluster networking --------------------------------------------
 # Override in the site profile if your environment uses different ranges.
 cluster_network_cidr: 10.132.0.0/14
@@ -51,6 +60,8 @@ image_mirrors:
     mirror: mirror.registry.example.local:5000/openshift/release
   - source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
     mirror: mirror.registry.example.local:5000/openshift/release
+  - source: quay.io/openshift-release-dev/ocp-v5.0-art-dev     # OpenShift 5
+    mirror: mirror.registry.example.local:5000/openshift/release
   - source: registry.redhat.io
     mirror: mirror.registry.example.local:5000
 
@@ -62,11 +73,9 @@ image_mirrors:
 #   config/additional-trust-bundle.pem    (optional, self-signed mirror CA)
 
 # --- Tool paths --------------------------------------------------------------
-# Default OCP version's installer binary. Image can carry multiple
-# openshift-install-<version> binaries (see Dockerfile) — pick another version
-# per site/cluster by overriding openshift_install_bin, no rebuild needed as
-# long as that version's binary was baked in.
-openshift_install_bin: /opt/ocp-bin/openshift-install-4.20
+# The image carries one openshift-install-<version> per release (see Dockerfile);
+# openshift_version above picks one. Set a path here only for a binary kept elsewhere:
+# openshift_install_bin: /opt/other/openshift-install
 terraform_bin: /usr/local/bin/terraform
 # terraform_dir defaults to the vsphere/ folder inside the cloned repo (auto-resolved).
 # Override here only if you keep the Terraform code somewhere else.

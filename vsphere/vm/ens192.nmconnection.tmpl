@@ -1,0 +1,14 @@
+[connection]
+id=ens192
+type=ethernet
+interface-name=ens192
+autoconnect=true
+
+[ipv4]
+method=manual
+address1=${ip_address}/${element(split("/", machine_cidr), 1)},${gateway}
+dns=${join(";", dns_addresses)};
+dns-search=${cluster_domain};${base_domain};
+
+[ipv6]
+method=disabled

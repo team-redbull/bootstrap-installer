@@ -1,7 +1,7 @@
 name: image
 
 # Builds the installer image and publishes it as ghcr.io/team-redbull/bootstrap-installer,
-# the image upi-provisioning-worker's create-upi-cluster Jobs run (its `installer.image`).
+# the image upi-cluster-worker's create-upi-cluster Jobs run (its `installer.image`).
 # The Dockerfile COPYs binaries this repo does not hold; scripts/fetch_binaries.sh
 # downloads them first, each checked against its published sha256.
 #
@@ -22,11 +22,11 @@ permissions:
 
 env:
   IMAGE: ghcr.io/team-redbull/bootstrap-installer
-  # The OpenShift releases baked in: bin/openshift-install-<major.minor> for each
-  # (config/defaults.yaml runs openshift-install-4.20), bin/oc from the last one.
-  # openshift-install installs the release it was built from, so every version here
-  # must also be in the air-gapped environment's mirror.
-  OCP_VERSIONS: "4.20.51"
+  # The OpenShift releases baked in, oldest first: bin/openshift-install-<major.minor>
+  # for each (a cluster's openshift_version picks one), bin/oc from the last one.
+  # openshift-install installs the release it was built from: a version can only be
+  # used once that exact release is in the air-gapped environment's mirror.
+  OCP_VERSIONS: "4.20.51 4.22.27 5.0.6"
 
 concurrency:
   group: image-${{ github.ref }}
@@ -72,6 +72,15 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.description=bootstrap-installer, openshift-install $OCP_VERSIONS" \
             "${args[@]}" .
+
+      # Every release in the image, with OVN-Kubernetes and with Cilium, up to the
+      # ignition configs; then terraform's network and DNS parts. No vCenter needed.
+      - name: Test the image
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          docker run --rm --network none -v "$PWD/tests/in_image.py:/tests/in_image.py:ro" \
+            --entrypoint python3 "${TAGS%% *}" /tests/in_image.py
 
       - name: Push
         if: github.event_name != 'pull_request'

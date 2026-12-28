@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Is
 
-Automated OpenShift UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime. OCP version is config-driven (`openshift_install_bin` per site/cluster); the image can carry multiple `openshift-install-<version>` binaries so switching versions needs no rebuild or code change.
+Automated OpenShift UPI cluster provisioner for disconnected (airgap) vSphere environments. A single command takes a cluster YAML and produces a running OCP cluster — no internet access required at runtime. OCP version (`openshift_version`) and network plugin (`cni`: OVN-Kubernetes or Cilium) are config-driven per site/cluster; the image carries one `openshift-install-<version>` binary per release, so switching needs no rebuild or code change. See `docs/VERSIONS_AND_CNI.md`.
 
 ## Running the Tool
 
@@ -34,12 +34,14 @@ export VSPHERE_PASSWORD="..."
 CI (`.github/workflows/checks.yml`) fails on unused code or dependencies. Run it before pushing (README, "Checks"):
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q tests
 ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry .
 ```
+The image workflow then runs `tests/in_image.py` inside the built image: every release × both network plugins up to the ignition configs, the VM network file (`vsphere/vm/tests/`), the DNS commands.
 
 ## Image
 
-`.github/workflows/image.yml` builds the image (linux/amd64) and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` on every push to `main`; a pull request only builds it. `scripts/fetch_binaries.sh <ocp-version>...` first puts the binaries the Dockerfile copies in place (`bin/openshift-install-<major.minor>`, `bin/oc`, the terraform zip), each checked against its published sha256. The workflow's `OCP_VERSIONS` decides which `openshift-install` binaries the image carries.
+`.github/workflows/image.yml` builds the image (linux/amd64) and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` on every push to `main`; a pull request only builds it. `scripts/fetch_binaries.sh <ocp-version>...` first puts the binaries the Dockerfile copies in place (`bin/openshift-install-<major.minor>`, `bin/oc`, `bin/helm`, the terraform zip), each checked against its published sha256. The workflow's `OCP_VERSIONS` decides which `openshift-install` binaries the image carries.
 
 ## Architecture
 
@@ -47,9 +49,10 @@ ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry 
 
 `main()` builds a `ClusterCtx` dataclass then calls these phases in order:
 
+0. **`_run_release`** — asks the `openshift-install` binary which release it installs, picks the RHCOS template, refuses a config that cannot install it (mirrors, Cilium's registry)
 1. **`_run_network`** — allocates a VLAN via HTTP API (if `segment` not set) and calculates all IPs from offsets
 2. **`_run_templates`** — renders Jinja2 templates into the cluster output dir
-3. **`_run_ignition`** — calls `openshift-install` to generate manifests, injects the `v4InternalSubnet` CR, then generates ignition configs
+3. **`_run_ignition`** — calls `openshift-install` to generate manifests, injects the network plugin's (OVN: the `v4InternalSubnet` CR; Cilium: the rendered chart), then generates ignition configs
 4. **`_run_dns`** — calls the wildcard DNS API to create `*.apps` records
 5. **`_run_terraform`** — runs `terraform init/apply` to provision VMs; then calls `_run_csr` and `_run_argocd`
 
@@ -74,7 +77,9 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 | `network.py` | VLAN Manager API call + IP calculation from offsets |
 | `renderer.py` | Jinja2 context building + template rendering |
 | `site.py` | Three-layer config merge + `_env` key resolution |
-| `installer.py` | `openshift-install` wrapper (manifests → inject → ignition) |
+| `release.py` | OpenShift version → binary, RHCOS template, image source; the binary has the last word |
+| `cni.py` | Network plugin manifests: OVN's join subnet, or Cilium rendered with `helm template` |
+| `installer.py` | `openshift-install` wrapper (manifests, ignition) |
 | `terraform.py` | `terraform init/plan/apply/destroy` with per-cluster state |
 | `dns.py` | Wildcard DNS API (`*.apps` records) |
 | `csr.py` | CSR approval polling loop |
@@ -93,6 +98,9 @@ Each cluster writes its artifacts here. Terraform state and rendered configs are
 
 ## Important Constraints
 
+- **The VMs' network is a NetworkManager keyfile, never ifcfg.** RHCOS 10 (OpenShift 5) ignores ifcfg files, and RHCOS takes one as "the network is configured" and drops the working `network-kargs`: the node boots without a network.
+- **Never log `helm template`'s output:** it holds Hubble's private keys. `run_cmd` logs what it captures when given a logger.
+- **`local-exec` runs under the image's `sh` (dash):** no `echo -e`, use `printf`.
 - **Binary validation runs before any provisioning.** `validate_prerequisites()` checks `openshift-install`, `terraform`, and `oc` (only what's actually needed based on flags) and exits immediately if any are missing.
 - **Input validation runs right after** (non-destroy runs only). `validate_inputs()` checks required files exist and (if configured) that `vsphere_cluster` carries the required tag — exits before `_run_network` so nothing is allocated on a doomed run. See `docs/CONFIGURATION.md`.
 - **All container config lives in exactly one place: `config/`.** Fixed filenames (`pull-secret.json`, `ssh-public-key.pub`, `additional-trust-bundle.pem`), no site-profile path overrides, no env-var fallbacks for any of them — see `ocp_bootstrap/constants.py`. The only environment variable used at runtime is the vCenter password (`VSPHERE_PASSWORD` by default, name configurable via `vcenter_password_env`).

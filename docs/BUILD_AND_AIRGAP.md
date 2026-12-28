@@ -11,8 +11,8 @@ The Dockerfile bakes in everything the tool needs so the air-gapped host
 never fetches anything at runtime.
 
 `scripts/fetch_binaries.sh <version>...` does this whole step (e.g.
-`scripts/fetch_binaries.sh 4.20.51 4.21.40`), checking every download against
-its published sha256. CI runs it too: `.github/workflows/image.yml` publishes
+`scripts/fetch_binaries.sh 4.20.51 4.22.27 5.0.6`, oldest first), checking every
+download against its published sha256. CI runs it too: `.github/workflows/image.yml` publishes
 `ghcr.io/team-redbull/bootstrap-installer` on every push to `main`. By hand:
 
 ```bash
@@ -24,12 +24,13 @@ Drop into `bin/`:
 | File | Source |
 |---|---|
 | `openshift-install-<version>` | mirror or `https://mirror.openshift.com/pub/openshift-v4/clients/ocp/<version>/` — download `openshift-install-linux.tar.gz`, extract, rename binary to `openshift-install-<version>` |
-| `oc` | same page, `openshift-client-linux.tar.gz` |
+| `oc` | same page, `openshift-client-linux.tar.gz`, of the newest version |
+| `helm` | `https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz` (renders Cilium) |
 
 You can drop more than one `openshift-install-<version>` in `bin/` (e.g.
-`openshift-install-4.20`, `openshift-install-4.21`) — all get copied into the
+`openshift-install-4.22`, `openshift-install-5.0`) — all get copied into the
 image. Switching versions later is a config change
-(`openshift_install_bin` in `config/sites/<site>.yaml` or
+(`openshift_version` in `config/sites/<site>.yaml` or
 `config/clusters/<cluster>.yaml`), no rebuild.
 
 `terraform` is already vendored in `utils_bin/` (Git LFS, `git lfs pull`) —
@@ -101,6 +102,7 @@ tfstate, kubeconfig) persist outside the container.
 - This only covers getting the **tool's** image across the air gap. Mirroring
   the actual OCP release payload into your internal registry
   (`image_mirrors` in `config/defaults.yaml`) is a separate step, done with
-  your existing `oc-mirror`/registry process before first install.
+  your existing `oc-mirror`/registry process before first install
+  ([VERSIONS_AND_CNI.md](VERSIONS_AND_CNI.md): what each version and Cilium need there).
 - `vsphere/providers/` (Terraform provider binaries) is already committed —
   no registry access needed for `terraform init`.

@@ -8,11 +8,15 @@ from typing import Any, Dict
 import yaml
 
 from .argocd import register_cluster_in_argocd
+from .cni import CILIUM, CniError, check_cni, inject_cilium, inject_ovn, network_type
 from .constants import DEFAULT_WORK_DIR, CLUSTERS_DIR, TERRAFORM_DIR
 from .csr import approve_csrs
 from .dns import create_wildcard_dns_via_api
-from .installer import create_ignition_configs, create_manifests, inject_v4_internal_subnet
+from .installer import create_ignition_configs, create_manifests
 from .network import allocate_vlan, calculate_ips
+from .release import (
+    Release, ReleaseError, detect_release, select_installer, select_vm_template, unmirrored_repos,
+)
 from .renderer import build_template_context, render_templates
 from .site import load_site_profile
 from .terraform import run_terraform, run_terraform_destroy
@@ -31,6 +35,8 @@ class ClusterCtx:
     ignition_dir: Path
     tfstate_path: Path
     logger: logging.Logger
+    cluster_cfg: Dict[str, Any] = field(default_factory=dict)
+    release: Release | None = None
     segment: str = ""
     vlan_id: str = "0"
     ip_info: Dict = field(default_factory=dict)
@@ -59,7 +65,7 @@ class ClusterCtx:
 # ---------------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Bootstrap OpenShift 4.20 UPI on vSphere (disconnected)")
+    p = argparse.ArgumentParser(description="Bootstrap OpenShift UPI on vSphere (disconnected)")
     p.add_argument("--config", required=True, help="Cluster YAML (config/clusters/<name>.yaml)")
     p.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR), help=f"Output directory (default: {DEFAULT_WORK_DIR})")
     p.add_argument("--destroy", action="store_true", help="Destroy the cluster (terraform destroy)")
@@ -111,6 +117,11 @@ def _build_context(args) -> ClusterCtx:
 
     profile = load_site_profile(site)
     profile.update({k: v for k, v in cluster_cfg.items() if k not in ("cluster_name", "site")})
+    try:
+        select_installer(profile)
+        network_type(profile)
+    except (ReleaseError, CniError) as e:
+        _die(str(e))
     logger.info(f"=== Bootstrap: {name} | site: {site} | dir: {cluster_dir} ===")
 
     return ClusterCtx(
@@ -120,6 +131,7 @@ def _build_context(args) -> ClusterCtx:
         ignition_dir=cluster_dir / "ignition",
         tfstate_path=cluster_dir / "terraform.tfstate",
         logger=logger,
+        cluster_cfg=cluster_cfg,
         segment=cluster_cfg.get("segment") or "",
         vlan_id=str(cluster_cfg.get("vlan_id", "0")),
     )
@@ -137,6 +149,24 @@ def _run_destroy(ctx: ClusterCtx) -> None:
     run_terraform_destroy(terraform_bin=ctx.terraform_bin, terraform_dir=ctx.terraform_dir,
                           tfvars_path=tfvars, tfstate_path=ctx.tfstate_path,
                           plugin_dir=ctx.plugin_dir, logger=ctx.logger)
+
+
+def _run_release(ctx: ClusterCtx) -> None:
+    """Which release this run installs, and whether the config can install it."""
+    try:
+        ctx.release = detect_release(ctx.profile)
+        select_vm_template(ctx.profile, ctx.cluster_cfg, ctx.release.minor)
+        check_cni(ctx.profile, ctx.release)
+    except RuntimeError as e:  # ReleaseError, CniError, or a binary that does not run
+        ctx.logger.error(str(e))
+        sys.exit(1)
+    unmirrored = unmirrored_repos(ctx.release, ctx.profile.get("image_mirrors") or [])
+    if unmirrored:
+        ctx.logger.error(f"image_mirrors has no entry for {', '.join(unmirrored)}: OpenShift "
+                         f"{ctx.release.version} pulls its images from there")
+        sys.exit(1)
+    ctx.logger.info(f"OpenShift {ctx.release.version} | CNI: {network_type(ctx.profile)} | "
+                    f"VM template: {ctx.profile.get('vm_template')}")
 
 
 def _run_network(ctx: ClusterCtx) -> None:
@@ -162,9 +192,12 @@ def _run_ignition(ctx: ClusterCtx, args) -> None:
     if args.skip_ignition:
         ctx.logger.info("Skipping ignition (--skip-ignition)")
         return
-    install_bin = ctx.profile.get("openshift_install_bin", "openshift-install-4.20")
+    install_bin = ctx.profile["openshift_install_bin"]
     create_manifests(install_bin, ctx.install_dir, ctx.logger)
-    inject_v4_internal_subnet(ctx.template_outputs["v4-internal-subnet"], ctx.install_dir, ctx.logger)
+    if network_type(ctx.profile) == CILIUM:
+        inject_cilium(ctx.template_outputs["cni"], ctx.profile, ctx.release, ctx.install_dir, ctx.logger)
+    else:
+        inject_ovn(ctx.template_outputs["cni"], ctx.install_dir, ctx.logger)
     create_ignition_configs(install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
 
 
@@ -246,6 +279,7 @@ def main() -> None:
         _run_destroy(ctx)
         return
 
+    _run_release(ctx)
     validate_inputs(ctx.profile, ctx.logger)
     _run_network(ctx)
     _run_templates(ctx)
