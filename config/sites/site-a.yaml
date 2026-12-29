@@ -25,5 +25,5 @@ dns_servers:
   - 10.100.0.10
   - 10.100.0.11
 
-# Override image_mirrors, wildcard_dns_api_url, or vlan_manager_url here
+# Override image_mirrors or vlan_manager_url here
 # if this site uses different endpoints than the defaults.

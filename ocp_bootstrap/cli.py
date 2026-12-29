@@ -12,7 +12,7 @@ from .argocd import register_cluster_in_argocd
 from .cni import CILIUM, CniError, check_cni, inject_cilium, inject_ovn, network_type
 from .constants import DEFAULT_WORK_DIR, CLUSTERS_DIR, TERRAFORM_DIR
 from .csr import approve_csrs
-from .dns import create_wildcard_dns_via_api
+from .dns import drop_bootstrap_records, ingress_records
 from .installer import create_ignition_configs, create_manifests, fetch_installer
 from .network import allocate_vlan, calculate_ips
 from .release import Release, choose_release, select_vm_template, unmirrored_repos
@@ -49,6 +49,10 @@ class ClusterCtx:
         return self.cluster_dir / "auth" / "kubeconfig"
 
     @property
+    def cluster_domain(self) -> str:
+        return f"{self.name}.{self.profile['base_domain']}"
+
+    @property
     def installer_dir(self) -> Path:
         """Where the openshift-install taken from the mirror is, until the ignition configs exist."""
         return self.cluster_dir / ".installer"
@@ -75,7 +79,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--config", required=True, help="Cluster YAML (config/clusters/<name>.yaml)")
     p.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR), help=f"Output directory (default: {DEFAULT_WORK_DIR})")
     p.add_argument("--destroy", action="store_true", help="Destroy the cluster (terraform destroy)")
-    p.add_argument("--skip-dns", action="store_true", help="Skip wildcard DNS creation")
+    p.add_argument("--skip-dns", action="store_true", help="No effect: this tool no longer creates *.apps")
     p.add_argument("--skip-terraform", action="store_true", help="Skip terraform (generate configs only)")
     p.add_argument("--skip-csr", action="store_true", help="Skip CSR approval loop")
     p.add_argument("--skip-ignition", action="store_true", help="Skip openshift-install (use existing ignition)")
@@ -227,26 +231,18 @@ def _run_ignition(ctx: ClusterCtx, args) -> None:
     shutil.rmtree(ctx.installer_dir, ignore_errors=True)  # 750 MB nothing needs any more
 
 
-def _run_dns(ctx: ClusterCtx, args) -> None:
-    if args.skip_dns:
-        ctx.logger.info("Skipping DNS (--skip-dns)")
-        return
-    url = ctx.profile.get("wildcard_dns_api_url")
-    if not url:
-        ctx.logger.error("wildcard_dns_api_url not set — configure it in the site or cluster config")
-        sys.exit(1)
-    try:
-        create_wildcard_dns_via_api(ctx.name, url, ctx.logger)
-    except RuntimeError as e:
-        ctx.logger.error(str(e))
-        ctx.logger.error("Retry later with --skip-ignition --skip-terraform")
+def _log_ingress_records(ctx: ClusterCtx) -> None:
+    ctx.logger.info("This tool does not make the ingress DNS records, and the cluster does not become Available "
+                    "without them (create-upi-cluster makes them; without it, make them now):\n"
+                    + ingress_records(ctx.cluster_domain, ctx.ip_info["infra_ips"]))
 
 
 def _run_csr(ctx: ClusterCtx, args) -> None:
     if args.skip_csr:
-        ctx.logger.info("Skipping CSR approval (--skip-csr)")
+        ctx.logger.info("Skipping CSR approval (--skip-csr): api and api-int keep the bootstrap's address")
         return
     approve_csrs(ctx.kubeconfig, ctx.logger, timeout_minutes=args.csr_timeout)
+    drop_bootstrap_records(ctx.cluster_domain, ctx.ip_info["bootstrap_ip"], ctx.kubeconfig, ctx.logger)
 
 
 def _run_argocd(ctx: ClusterCtx, args) -> None:
@@ -311,6 +307,6 @@ def main() -> None:
     _run_network(ctx)
     _run_templates(ctx)
     _run_ignition(ctx, args)
-    _run_dns(ctx, args)
+    _log_ingress_records(ctx)
     _run_terraform(ctx, args)
     _save_context(ctx)

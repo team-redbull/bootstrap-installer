@@ -37,8 +37,9 @@ def run_cmd(
     cwd: Optional[Path] = None,
     logger: Optional[logging.Logger] = None,
     env: Optional[Dict] = None,
+    stdin: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
-    """Run a subprocess with logging. Raises RuntimeError on non-zero exit."""
+    """Run a subprocess with logging, `stdin` as its input. Raises RuntimeError on non-zero exit."""
     cmd_str = " ".join(str(c) for c in cmd)
     if logger:
         logger.info(f"Running: {cmd_str}")
@@ -46,7 +47,7 @@ def run_cmd(
     merged_env = {**os.environ, **(env or {})}
 
     result = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, env=merged_env
+        cmd, cwd=cwd, capture_output=True, text=True, env=merged_env, input=stdin
     )
 
     if logger:
@@ -85,7 +86,7 @@ def validate_prerequisites(
     if not getattr(args, "skip_terraform", False):
         checks.append(("terraform", profile.get("terraform_bin", "terraform")))
         if not getattr(args, "destroy", False):
-            checks.append(("nsupdate (terraform's DNS records)", "nsupdate"))
+            checks.append(("nsupdate (the API's and the nodes' DNS records)", "nsupdate"))
 
     need_oc = fetches_installer or (
         not getattr(args, "skip_csr", False) and not getattr(args, "skip_terraform", False)

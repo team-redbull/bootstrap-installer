@@ -18,7 +18,7 @@ python3 bootstrap.py --config config/clusters/<name>.yaml
 python3 bootstrap.py --config config/clusters/<name>.yaml --skip-terraform
 
 # Rerun Terraform only (ignition already exists)
-python3 bootstrap.py --config config/clusters/<name>.yaml --skip-ignition --skip-dns
+python3 bootstrap.py --config config/clusters/<name>.yaml --skip-ignition
 
 # Destroy a cluster
 python3 bootstrap.py --config config/clusters/<name>.yaml --destroy
@@ -53,8 +53,8 @@ The image workflow then runs `tests/in_image.py` inside the built image, with in
 1. **`_run_network`** — allocates a VLAN via HTTP API (if `segment` not set) and calculates all IPs from offsets
 2. **`_run_templates`** — renders Jinja2 templates into the cluster output dir
 3. **`_run_ignition`** — calls `openshift-install` to generate manifests, injects the network plugin's (OVN: the `v4InternalSubnet` CR; Cilium: the rendered chart), then generates ignition configs
-4. **`_run_dns`** — calls the wildcard DNS API to create `*.apps` records
-5. **`_run_terraform`** — runs `terraform init/apply` to provision VMs; then calls `_run_csr` and `_run_argocd`
+4. **`_log_ingress_records`** — prints the ingress records (`avi`, `ingress`, `*.apps`) that must exist and are made outside this tool
+5. **`_run_terraform`** — runs `terraform init/apply` to provision VMs; then calls `_run_csr` (which ends with taking the bootstrap's address out of `api`/`api-int`) and `_run_argocd`
 
 Each phase is a standalone `_run_X` function. To add a phase: write `_run_X`, add one call in `main()`.
 
@@ -81,7 +81,7 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 | `cni.py` | Network plugin manifests: OVN's join subnet, or Cilium rendered with `helm template` |
 | `installer.py` | `openshift-install`: taken from the mirror (`fetch_installer`), then manifests and ignition |
 | `terraform.py` | `terraform init/plan/apply/destroy` with per-cluster state |
-| `dns.py` | Wildcard DNS API (`*.apps` records) |
+| `dns.py` | Removes the bootstrap's address from `api`/`api-int` with `nsupdate`; names the ingress records |
 | `csr.py` | CSR approval polling loop |
 | `argocd.py` | ArgoCD hub cluster registration via kube API (no CLI needed) |
 | `utils.py` | `run_cmd()`, `setup_logging()`, `validate_prerequisites()` |
@@ -109,5 +109,7 @@ Each cluster writes its artifacts here. Terraform state and rendered configs are
 - **Cluster name limit:** 27 chars, alphanumeric + hyphens only, no leading/trailing hyphen.
 - **Terraform state is per-cluster** — destroying one cluster never affects others.
 - **`compute_ip_offsets: []`** by default means no compute nodes; infra nodes handle all workloads.
-- **No VIPs, no load balancer** — DNS round-robin across all control plane IPs for `api`/`api-int`, and all infra IPs for `*.apps`.
+- **No VIPs, no load balancer** — DNS round-robin across all control plane IPs for `api`/`api-int`, and all infra IPs for `avi`, which `ingress` and then `*.apps` are CNAMEs to.
+- **No dependency on the hub's services.** The tool must bring a cluster up on any network. So the ingress records and the DHCP scope, which are made through the hub's APIs, belong to the `create-upi-cluster` workflow and never come back here. `--skip-dns` is kept, without effect, for the workers that still pass it.
+- **The bootstrap's DNS records are removed only after `kube-system/bootstrap` says `complete`,** and a failure there never fails the run: the cluster is installed.
 - **Sensitive files not committed:** `config/pull-secret.json`, `config/ssh-public-key.pub`, `config/additional-trust-bundle.pem`.

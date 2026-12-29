@@ -57,7 +57,7 @@ def check_install(minor: str, cni: str, work: Path) -> str:
         "openshift_version": minor, "openshift_install_bin": str(INSTALLERS / f"openshift-install-{minor}"),
         "cni": cni, "vm_template": f"rhcos-{minor}",
     }))
-    run("python3", "bootstrap.py", "--config", config, "--work-dir", work, "--skip-dns", "--skip-terraform", cwd=APP)
+    run("python3", "bootstrap.py", "--config", config, "--work-dir", work, "--skip-terraform", cwd=APP)
 
     out = work / name
     for role in ("bootstrap", "master", "worker"):

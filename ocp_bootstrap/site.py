@@ -6,6 +6,10 @@ import yaml
 
 from .constants import DEFAULTS_FILE, SITES_DIR
 
+# Tokens of the hub's DNS and DHCP APIs. The create-upi-cluster worker reads them from the
+# same site profile; this tool calls neither API, so their absence here is no problem.
+_NOT_OURS = ("dns_api_token_env", "dhcp_api_token_env")
+
 
 def load_site_profile(site: str) -> Dict[str, Any]:
     """
@@ -36,7 +40,7 @@ def load_site_profile(site: str) -> Dict[str, Any]:
 
     # 3. Resolve *_env keys (e.g. vcenter_password_env: VSPHERE_PASSWORD)
     for key, value in list(profile.items()):
-        if key.endswith("_env"):
+        if key.endswith("_env") and key not in _NOT_OURS:
             env_var = value
             resolved = os.environ.get(env_var)
             if not resolved:

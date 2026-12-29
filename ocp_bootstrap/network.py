@@ -48,7 +48,7 @@ def calculate_ips(
     Calculate all IPs from the allocated segment and site profile offsets.
 
     Default convention:
-        .1-.3  = infra nodes       (ingress — *.apps DNS round-robin)
+        .1-.3  = infra nodes       (ingress — avi.<cluster> DNS round-robin)
         .4-.6  = control plane     (API — api/api-int DNS round-robin)
         .7     = bootstrap
         .254   = gateway

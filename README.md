@@ -28,22 +28,34 @@ defaults.yaml                          │
      │
      ├──> openshift-install   (manifests → inject the network plugin's → ignition)
      │
-     ├──> Wildcard DNS API    (*.apps → all 3 infra IPs)
-     │
      ├──> Terraform           (provision VMs + api/api-int DNS via exec provisioner)
      │
      ├──> CSR approval loop   (auto-approve until all nodes Ready)
+     │
+     ├──> nsupdate            (take the bootstrap out of api/api-int, once its job is done)
      │
      └──> ArgoCD registration (optional — register spoke into hub ArgoCD)
 ```
 
 **DNS topology — no VIPs, no load balancer required:**
 
-| Record                       | Resolves to                                     |
-| ---------------------------- | ----------------------------------------------- |
-| `api.<cluster>.<domain>`     | All 3 control plane IPs (round-robin A records) |
-| `api-int.<cluster>.<domain>` | All 3 control plane IPs (round-robin A records) |
-| `*.apps.<cluster>.<domain>`  | All 3 infra node IPs (round-robin A records)    |
+| Record                       | Resolves to                                     | Made by |
+| ---------------------------- | ----------------------------------------------- | ------- |
+| `api.<cluster>.<domain>`     | All 3 control plane IPs (round-robin A records) | this tool |
+| `api-int.<cluster>.<domain>` | All 3 control plane IPs (round-robin A records) | this tool |
+| `avi.<cluster>.<domain>`     | All 3 infra node IPs (round-robin A records)    | you, or `create-upi-cluster` |
+| `ingress.<cluster>.<domain>` | CNAME to `avi.<cluster>.<domain>`               | you, or `create-upi-cluster` |
+| `*.apps.<cluster>.<domain>`  | CNAME to `ingress.<cluster>.<domain>`           | you, or `create-upi-cluster` |
+
+This tool needs nothing but the DNS server for its own records (`nsupdate`). The three records of the ingress are
+made outside it: the `create-upi-cluster` workflow makes them through the DNS API. If you run this tool by hand, make
+them yourself before the CSR loop ends, because the cluster does not become Available without `*.apps`. The run
+prints them with their addresses.
+
+While the cluster installs, `api` and `api-int` also have the bootstrap's address. When the bootstrap is done (the
+cluster's ConfigMap `kube-system/bootstrap` says `complete`), the run removes that address. If it cannot, it prints the
+`nsupdate` command to run by hand and still ends well. It does not delete the bootstrap VM. The records' TTL is one
+day, so a resolver that cached the old answer may keep it until then.
 
 ---
 
@@ -55,7 +67,7 @@ defaults.yaml                          │
 | The release in your mirror | `openshift-install` is taken from it, with `oc`   |
 | `helm`                   | Render Cilium (only with `cni: Cilium`)            |
 | `terraform` ≥ 1.0        | Provision vSphere VMs                              |
-| `nsupdate`               | The nodes' and the API's DNS records (terraform runs it) |
+| `nsupdate`               | The nodes' and the API's DNS records |
 | `oc` CLI                 | `openshift-install` from the mirror; CSR approval loop; ArgoCD hub cluster registration |
 
 The tool validates all required binaries at startup before any provisioning work begins.
@@ -79,7 +91,7 @@ Python packages required (`requirements.txt`):
 | ---------- | -------- | ------------------------------ |
 | `PyYAML`   | ≥ 6.0    | Config file parsing            |
 | `Jinja2`   | ≥ 3.1    | Template rendering             |
-| `requests` | ≥ 2.31   | DNS API + VLAN Manager calls   |
+| `requests` | ≥ 2.31   | VLAN Manager calls             |
 
 ### 2. Install binaries
 
@@ -147,7 +159,6 @@ image_mirrors:
     mirror: mirror.registry.example.local:5000
 
 # APIs
-wildcard_dns_api_url: http://dns-api.example.local:8080/api/wildcard
 vlan_manager_url: http://vlan-manager.example.local:8000
 ```
 
@@ -178,7 +189,7 @@ dns_servers:
   - 10.100.0.10
   - 10.100.0.11
 
-# Override image_mirrors, wildcard_dns_api_url, or vlan_manager_url here
+# Override image_mirrors or vlan_manager_url here
 # only if this site uses different endpoints than the defaults.
 ```
 
@@ -251,14 +262,14 @@ export VSPHERE_PASSWORD="your-vcenter-password"
 ## Usage
 
 ```bash
-# Full bootstrap — ignition + DNS + Terraform + CSR approval (+ ArgoCD if configured)
+# Full bootstrap — ignition + Terraform + CSR approval (+ ArgoCD if configured)
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml
 
 # Generate configs only, no Terraform (dry-run / review)
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-terraform
 
 # Re-run Terraform only (ignition already exists)
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition --skip-dns
+python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition
 
 # Use a custom output directory
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --work-dir /tmp/ocp-dry-run
@@ -367,7 +378,7 @@ bootstrap-installer/
 │   ├── cni.py                        # Network plugin: OVN-Kubernetes or Cilium manifests
 │   ├── installer.py                  # openshift-install: from the mirror, and its wrapper
 │   ├── terraform.py                  # Terraform init/plan/apply/destroy
-│   ├── dns.py                        # Wildcard DNS API call
+│   ├── dns.py                        # Takes the bootstrap out of api/api-int; names the ingress records
 │   ├── csr.py                        # CSR approval loop
 │   ├── argocd.py                     # ArgoCD hub cluster registration
 │   └── utils.py                      # Logging, run_cmd, validate_prerequisites

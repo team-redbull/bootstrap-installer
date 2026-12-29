@@ -6,7 +6,8 @@
 # --- IP allocation offsets from the network address -------------------------
 # No VIPs — DNS round-robin across all nodes in each role:
 #   api/api-int  → all control plane IPs  (Terraform exec provisioner)
-#   *.apps       → all infra IPs           (Python API call)
+#   avi          → all infra IPs           (not made by this tool; ingress and *.apps
+#                                           are CNAMEs to it: README, "DNS topology")
 #
 # Default layout:
 #   .1-.3  = infra nodes       (ingress)
@@ -94,9 +95,6 @@ vsphere_required_tag_category: "is_nvm_Allowed"
 vsphere_required_tag_name: "yes"
 
 # --- APIs --------------------------------------------------------------------
-# Wildcard DNS API (*.apps records; api/api-int handled by Terraform exec provisioner)
-wildcard_dns_api_url: http://dns-api.example.local:8080/api/wildcard
-
 # VLAN Manager — omit vlan_manager_url in the cluster config to use it for auto-allocation
 vlan_manager_url: http://vlan-manager.example.local:8000
 vlan_manager_vrf: default
