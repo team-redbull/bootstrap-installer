@@ -29,7 +29,9 @@ it installs.
 release holds its own, in its `installer` image. The run takes it from there with `oc` (about
 500 MB) and deletes it once the ignition configs exist. It needs nothing new in the config:
 
-- the registry and path: the `image_mirrors` entry for `quay.io/openshift-release-dev/ocp-release`.
+- the registry and path: the **site profile's** `image_mirrors` entry for
+  `quay.io/openshift-release-dev/ocp-release`. One in the cluster config is not used for this: the run
+  executes the binary next to the vCenter password, and a cluster config can come from a request.
   The release must be there under the tag `<version>-x86_64`, as `oc adm release mirror` and
   `oc-mirror` write it;
 - the login: `config/pull-secret.json`;

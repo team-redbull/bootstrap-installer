@@ -9,7 +9,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ocp_bootstrap import cni, installer, release  # noqa: E402
+from ocp_bootstrap import cli, cni, installer, release, site  # noqa: E402
 from ocp_bootstrap.release import Release, ReleaseError  # noqa: E402
 
 LOG = logging.getLogger("test")
@@ -112,6 +112,30 @@ def test_the_trust_bundle_is_added_when_there_is_one(tmp_path, fake_oc, has_bund
     fetch(tmp_path)
     wanted = {"SSL_CERT_DIR": str(tmp_path / "config")} if has_bundle else None
     assert [call[2] for call in fake_oc[0]] == [wanted, wanted]
+
+
+def test_the_installer_never_comes_from_a_mirror_the_cluster_config_names(tmp_path, monkeypatch, fake_oc):
+    """The run executes it next to the vCenter password, and a request writes that config."""
+    monkeypatch.setattr(site, "DEFAULTS_FILE", tmp_path / "none.yaml")
+    monkeypatch.setattr(site, "SITES_DIR", tmp_path)
+    config = tmp_path / "cluster.yaml"
+    config.write_text(yaml.safe_dump({"cluster_name": "c", "site": "s",
+                                      "image_mirrors": [{"source": release.RELEASE_REPO, "mirror": "evil:5000/x"}]}))
+    args = type("Args", (), {"config": str(config), "work_dir": str(tmp_path), "skip_ignition": False})
+
+    def run(site_profile):
+        (tmp_path / "s.yaml").write_text(yaml.safe_dump(site_profile))
+        ctx = cli._build_context(args)
+        ctx.release = Release("5.0.6", "5.0")
+        cli._run_installer(ctx, args)
+
+    run({"image_mirrors": MIRRORS})
+    assert fake_oc[0] and "evil" not in str(fake_oc[0])
+
+    fake_oc[0].clear()
+    with pytest.raises(SystemExit):
+        run({})
+    assert not fake_oc[0]
 
 
 @pytest.mark.parametrize("wrong, message", [

@@ -99,6 +99,7 @@ Each cluster writes its artifacts here. Terraform state and rendered configs are
 ## Important Constraints
 
 - **The VMs' network is a NetworkManager keyfile, never ifcfg.** RHCOS 10 (OpenShift 5) ignores ifcfg files, and RHCOS takes one as "the network is configured" and drops the working `network-kargs`: the node boots without a network.
+- **`openshift-install` comes only from the site's `image_mirrors`** (`ctx.site_mirrors`), never from the cluster config's: the run executes it next to the vCenter password, and create-upi-cluster lets a request set the cluster's `image_mirrors`.
 - **`openshift-install` is extracted by digest, under quay.io's name.** `oc` ignores `--idms-file` for a tag, so the mirror is asked for the digest first. And `oc` writes the name it was given into the binary: with the mirror's name, the clusters would install the release under that name, which the nodes' signature policy does not cover.
 - **Never log `helm template`'s output:** it holds Hubble's private keys. `run_cmd` logs what it captures when given a logger.
 - **`local-exec` runs under the image's `sh` (dash):** no `echo -e`, use `printf`.

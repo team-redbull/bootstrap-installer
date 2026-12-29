@@ -22,7 +22,11 @@ def fetch_installer(
     writes the name into it, and it installs the release under it. That makes it the same
     binary as Red Hat's download, and nodes check the release's signature by that name.
     """
-    tag = f"{mirror_of(RELEASE_REPO, image_mirrors)}:{release.version}-x86_64"
+    mirror = mirror_of(RELEASE_REPO, image_mirrors)
+    if not mirror:
+        raise ReleaseError(f"the site profile's image_mirrors has no entry for {RELEASE_REPO}: openshift-install "
+                           "comes only from the site's mirror, not from one the cluster config names")
+    tag = f"{mirror}:{release.version}-x86_64"
     logger.info(f"=== Taking openshift-install {release.version} from {tag} (about 500 MB) ===")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)

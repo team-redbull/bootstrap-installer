@@ -4,7 +4,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import yaml
 
@@ -35,6 +35,7 @@ class ClusterCtx:
     tfstate_path: Path
     logger: logging.Logger
     cluster_cfg: Dict[str, Any] = field(default_factory=dict)
+    site_mirrors: List[Dict[str, str]] = field(default_factory=list)
     release: Release | None = None
     install_bin: str = ""
     segment: str = ""
@@ -121,6 +122,7 @@ def _build_context(args) -> ClusterCtx:
     logger = setup_logging(name, cluster_dir)
 
     profile = load_site_profile(site)
+    site_mirrors = profile.get("image_mirrors") or []
     profile.update({k: v for k, v in cluster_cfg.items() if k not in ("cluster_name", "site")})
     try:
         network_type(profile)
@@ -136,6 +138,7 @@ def _build_context(args) -> ClusterCtx:
         tfstate_path=cluster_dir / "terraform.tfstate",
         logger=logger,
         cluster_cfg=cluster_cfg,
+        site_mirrors=site_mirrors,
         segment=cluster_cfg.get("segment") or "",
         vlan_id=str(cluster_cfg.get("vlan_id", "0")),
     )
@@ -174,7 +177,11 @@ def _run_release(ctx: ClusterCtx) -> None:
 
 
 def _run_installer(ctx: ClusterCtx, args) -> None:
-    """openshift-install: the configured one, or the release's own, from the mirror."""
+    """openshift-install: the configured one, or the release's own, from the site's mirror.
+
+    Never from the cluster's own image_mirrors: this run executes the binary next to the
+    vCenter password, and a cluster config may come from a request (create-upi-cluster).
+    """
     if args.skip_ignition:
         return
     ctx.install_bin = ctx.profile.get("openshift_install_bin") or ""
@@ -182,7 +189,7 @@ def _run_installer(ctx: ClusterCtx, args) -> None:
         return
     try:
         ctx.install_bin = fetch_installer(
-            ctx.release, ctx.profile["image_mirrors"], ctx.installer_dir, ctx.logger)
+            ctx.release, ctx.site_mirrors, ctx.installer_dir, ctx.logger)
     except RuntimeError as e:
         ctx.logger.error(str(e))
         sys.exit(1)
