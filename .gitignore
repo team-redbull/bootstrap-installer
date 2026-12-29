@@ -26,8 +26,10 @@ vsphere/terraform.tfvars
 # Generated at runtime by bootstrap tool (filesystem_mirror CLI config)
 **/.providers.tfrc
 
-# OCP binaries the image bakes in (Dockerfile; scripts/fetch_binaries.sh) — never committed
+# Binaries scripts/fetch_binaries.sh downloads — never committed: bin/ goes into the image,
+# installers/ is what CI tests it with
 /bin/
+/installers/
 
 # Binaries — utils_bin/ is intentionally NOT ignored — large files are tracked via Git LFS
 # (.gitattributes: utils_bin/* filter=lfs diff=lfs merge=lfs -text)
@@ -47,3 +49,5 @@ clusters/*/auth/
 clusters/*/*.log
 # openshift-install working dir (large, regeneratable)
 clusters/*/install/
+# the openshift-install taken from the mirror, if a run was cut off
+clusters/*/.installer/

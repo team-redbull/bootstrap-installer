@@ -73,8 +73,13 @@ def validate_prerequisites(
     missing = []
     checks = []
 
+    fetches_installer = False
     if not getattr(args, "skip_ignition", False):
-        checks.append(("openshift-install", profile["openshift_install_bin"]))
+        if profile.get("openshift_install_bin"):
+            checks.append(("openshift_install_bin (remove it from the config to take openshift-install "
+                           "from the mirror)", profile["openshift_install_bin"]))
+        else:
+            fetches_installer = not getattr(args, "destroy", False)
         if str(profile.get("cni")).lower() == "cilium":
             checks.append(("helm (renders Cilium)", profile.get("helm_bin", "helm")))
     if not getattr(args, "skip_terraform", False):
@@ -82,7 +87,7 @@ def validate_prerequisites(
         if not getattr(args, "destroy", False):
             checks.append(("nsupdate (terraform's DNS records)", "nsupdate"))
 
-    need_oc = (
+    need_oc = fetches_installer or (
         not getattr(args, "skip_csr", False) and not getattr(args, "skip_terraform", False)
     ) or bool(profile.get("argocd_hub_api_url"))
     if need_oc:

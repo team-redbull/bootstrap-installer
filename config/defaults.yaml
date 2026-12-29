@@ -39,9 +39,10 @@ compute_disk_size: 120           # GB
 bootstrap_disk_size: 100         # GB
 
 # --- OpenShift version and network plugin ------------------------------------
-# Usually set per site or per cluster. The version is a minor IN QUOTES (YAML reads
-# 4.20 as 4.2): "4.20", "4.21", "4.22" or "5.0". It picks openshift-install-<version>
-# from the image and the RHCOS template from the site's vm_templates.
+# Usually set per site or per cluster. The version is IN QUOTES (YAML reads 4.20 as 4.2):
+# "4.20", "4.22" or "5.0" for the release this tool was tested with, or exactly, "4.22.30".
+# That release must be in the mirror (image_mirrors below): its openshift-install is taken
+# from there. The minor picks the RHCOS template from the site's vm_templates.
 # openshift_version: "4.20"      # the default
 # cni: OVNKubernetes             # the default; or Cilium
 # cilium_image_registry: mirror.registry.example.local:5000   # required with Cilium: holds cilium/*
@@ -73,8 +74,8 @@ image_mirrors:
 #   config/additional-trust-bundle.pem    (optional, self-signed mirror CA)
 
 # --- Tool paths --------------------------------------------------------------
-# The image carries one openshift-install-<version> per release (see Dockerfile);
-# openshift_version above picks one. Set a path here only for a binary kept elsewhere:
+# openshift-install comes from the mirror, with oc (docs/VERSIONS_AND_CNI.md). Set a path
+# here only to use a binary of your own instead:
 # openshift_install_bin: /opt/other/openshift-install
 terraform_bin: /usr/local/bin/terraform
 # terraform_dir defaults to the vsphere/ folder inside the cloned repo (auto-resolved).

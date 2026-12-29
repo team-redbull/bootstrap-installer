@@ -22,10 +22,9 @@ permissions:
 
 env:
   IMAGE: ghcr.io/team-redbull/bootstrap-installer
-  # The OpenShift releases baked in, oldest first: bin/openshift-install-<major.minor>
-  # for each (a cluster's openshift_version picks one), bin/oc from the last one.
-  # openshift-install installs the release it was built from: a version can only be
-  # used once that exact release is in the air-gapped environment's mirror.
+  # The OpenShift releases the image is tested with, oldest first: the ones a minor
+  # stands for (RELEASES in ocp_bootstrap/release.py; a unit test compares the two).
+  # The image holds no openshift-install, only bin/oc, from the last one.
   OCP_VERSIONS: "4.20.51 4.22.27 5.0.6"
 
 concurrency:
@@ -70,16 +69,17 @@ jobs:
           docker build --platform linux/amd64 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.description=bootstrap-installer, openshift-install $OCP_VERSIONS" \
+            --label "org.opencontainers.image.description=bootstrap-installer, tested with OpenShift $OCP_VERSIONS" \
             "${args[@]}" .
 
-      # Every release in the image, with OVN-Kubernetes and with Cilium, up to the
+      # Every release in OCP_VERSIONS, with OVN-Kubernetes and with Cilium, up to the
       # ignition configs; then terraform's network and DNS parts. No vCenter needed.
       - name: Test the image
         env:
           TAGS: ${{ steps.tags.outputs.tags }}
         run: |
           docker run --rm --network none -v "$PWD/tests/in_image.py:/tests/in_image.py:ro" \
+            -v "$PWD/installers:/installers:ro" \
             --entrypoint python3 "${TAGS%% *}" /tests/in_image.py
 
       - name: Push
@@ -97,5 +97,5 @@ jobs:
             echo "### Pushed"
             for tag in $TAGS; do echo "- \`$tag\`"; done
             echo "- digest: \`${digest#*@}\`"
-            echo "- openshift-install: $OCP_VERSIONS"
+            echo "- tested with OpenShift: $OCP_VERSIONS"
           } >> "$GITHUB_STEP_SUMMARY"

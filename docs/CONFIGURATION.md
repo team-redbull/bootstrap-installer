@@ -32,7 +32,7 @@ site-profile override, no environment-variable fallback. See
 
 ### `config/pull-secret.json` (required)
 
-Registry auth JSON. For airgap, only your mirror registry entry is actually
+Registry auth JSON. A run also takes `openshift-install` from your mirror with it. For airgap, only your mirror registry entry is actually
 used at install time — others (`cloud.openshift.com`, `quay.io`, etc.) are
 harmless if present but not required.
 

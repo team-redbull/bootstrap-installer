@@ -1,5 +1,6 @@
 .git
 .claude
+installers
 clusters/*/auth
 clusters/**/*.log
 config/pull-secret.json

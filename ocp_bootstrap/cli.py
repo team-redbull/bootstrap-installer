@@ -1,5 +1,6 @@
 import argparse
 import logging
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,11 +13,9 @@ from .cni import CILIUM, CniError, check_cni, inject_cilium, inject_ovn, network
 from .constants import DEFAULT_WORK_DIR, CLUSTERS_DIR, TERRAFORM_DIR
 from .csr import approve_csrs
 from .dns import create_wildcard_dns_via_api
-from .installer import create_ignition_configs, create_manifests
+from .installer import create_ignition_configs, create_manifests, fetch_installer
 from .network import allocate_vlan, calculate_ips
-from .release import (
-    Release, ReleaseError, detect_release, select_installer, select_vm_template, unmirrored_repos,
-)
+from .release import Release, choose_release, select_vm_template, unmirrored_repos
 from .renderer import build_template_context, render_templates
 from .site import load_site_profile
 from .terraform import run_terraform, run_terraform_destroy
@@ -37,6 +36,7 @@ class ClusterCtx:
     logger: logging.Logger
     cluster_cfg: Dict[str, Any] = field(default_factory=dict)
     release: Release | None = None
+    install_bin: str = ""
     segment: str = ""
     vlan_id: str = "0"
     ip_info: Dict = field(default_factory=dict)
@@ -46,6 +46,11 @@ class ClusterCtx:
     @property
     def kubeconfig(self) -> Path:
         return self.cluster_dir / "auth" / "kubeconfig"
+
+    @property
+    def installer_dir(self) -> Path:
+        """Where the openshift-install taken from the mirror is, until the ignition configs exist."""
+        return self.cluster_dir / ".installer"
 
     @property
     def terraform_bin(self) -> str:
@@ -118,9 +123,8 @@ def _build_context(args) -> ClusterCtx:
     profile = load_site_profile(site)
     profile.update({k: v for k, v in cluster_cfg.items() if k not in ("cluster_name", "site")})
     try:
-        select_installer(profile)
         network_type(profile)
-    except (ReleaseError, CniError) as e:
+    except CniError as e:
         _die(str(e))
     logger.info(f"=== Bootstrap: {name} | site: {site} | dir: {cluster_dir} ===")
 
@@ -154,7 +158,7 @@ def _run_destroy(ctx: ClusterCtx) -> None:
 def _run_release(ctx: ClusterCtx) -> None:
     """Which release this run installs, and whether the config can install it."""
     try:
-        ctx.release = detect_release(ctx.profile)
+        ctx.release = choose_release(ctx.profile)
         select_vm_template(ctx.profile, ctx.cluster_cfg, ctx.release.minor)
         check_cni(ctx.profile, ctx.release)
     except RuntimeError as e:  # ReleaseError, CniError, or a binary that does not run
@@ -167,6 +171,21 @@ def _run_release(ctx: ClusterCtx) -> None:
         sys.exit(1)
     ctx.logger.info(f"OpenShift {ctx.release.version} | CNI: {network_type(ctx.profile)} | "
                     f"VM template: {ctx.profile.get('vm_template')}")
+
+
+def _run_installer(ctx: ClusterCtx, args) -> None:
+    """openshift-install: the configured one, or the release's own, from the mirror."""
+    if args.skip_ignition:
+        return
+    ctx.install_bin = ctx.profile.get("openshift_install_bin") or ""
+    if ctx.install_bin:
+        return
+    try:
+        ctx.install_bin = fetch_installer(
+            ctx.release, ctx.profile["image_mirrors"], ctx.installer_dir, ctx.logger)
+    except RuntimeError as e:
+        ctx.logger.error(str(e))
+        sys.exit(1)
 
 
 def _run_network(ctx: ClusterCtx) -> None:
@@ -192,13 +211,13 @@ def _run_ignition(ctx: ClusterCtx, args) -> None:
     if args.skip_ignition:
         ctx.logger.info("Skipping ignition (--skip-ignition)")
         return
-    install_bin = ctx.profile["openshift_install_bin"]
-    create_manifests(install_bin, ctx.install_dir, ctx.logger)
+    create_manifests(ctx.install_bin, ctx.install_dir, ctx.logger)
     if network_type(ctx.profile) == CILIUM:
         inject_cilium(ctx.template_outputs["cni"], ctx.profile, ctx.release, ctx.install_dir, ctx.logger)
     else:
         inject_ovn(ctx.template_outputs["cni"], ctx.install_dir, ctx.logger)
-    create_ignition_configs(install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
+    create_ignition_configs(ctx.install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
+    shutil.rmtree(ctx.installer_dir, ignore_errors=True)  # 750 MB nothing needs any more
 
 
 def _run_dns(ctx: ClusterCtx, args) -> None:
@@ -281,6 +300,7 @@ def main() -> None:
 
     _run_release(ctx)
     validate_inputs(ctx.profile, ctx.logger)
+    _run_installer(ctx, args)
     _run_network(ctx)
     _run_templates(ctx)
     _run_ignition(ctx, args)

@@ -1,8 +1,9 @@
 """Runs INSIDE the built image, without a network (.github/workflows/image.yml, "Test the image").
 
-Every openshift-install the image carries, with OVN-Kubernetes and with Cilium, up to the
-ignition configs a VM would boot; then the parts of the terraform code that need no vCenter:
-the VM's network file and the DNS records.
+Every openshift-install in /installers (scripts/fetch_binaries.sh), with OVN-Kubernetes and
+with Cilium, up to the ignition configs a VM would boot; then the parts of the terraform code
+that need no vCenter: the VM's network file and the DNS records. The image holds no installer:
+a run takes it from the site's mirror, which CI does not have (tests/test_release_and_cni.py).
 """
 import base64
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 import yaml
 
 APP = Path("/app")
+INSTALLERS = Path("/installers")
 MIRROR = "mirror.example.test:5000"
 RELEASE_DEV = "quay.io/openshift-release-dev"
 SITE = {
@@ -52,7 +54,8 @@ def check_install(minor: str, cni: str, work: Path) -> str:
     config = work / f"{name}.yaml"
     config.write_text(yaml.safe_dump({
         "cluster_name": name, "site": "ci", "segment": "10.0.5.0/24", "vm_network": "VLAN105",
-        "openshift_version": minor, "cni": cni, "vm_template": f"rhcos-{minor}",
+        "openshift_version": minor, "openshift_install_bin": str(INSTALLERS / f"openshift-install-{minor}"),
+        "cni": cni, "vm_template": f"rhcos-{minor}",
     }))
     run("python3", "bootstrap.py", "--config", config, "--work-dir", work, "--skip-dns", "--skip-terraform", cwd=APP)
 
@@ -132,8 +135,9 @@ def main() -> None:
     (APP / "config/pull-secret.json").write_text(json.dumps({"auths": {MIRROR: {"auth": auth}}}))
     (APP / "config/ssh-public-key.pub").write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ci\n")
     (APP / "config/sites/ci.yaml").write_text(yaml.safe_dump(SITE))
-    minors = sorted(p.name.removeprefix("openshift-install-") for p in Path("/opt/ocp-bin").glob("openshift-install-*"))
-    assert minors, "the image carries no openshift-install"
+    minors = sorted(p.name.removeprefix("openshift-install-") for p in INSTALLERS.glob("openshift-install-*"))
+    assert minors, "no openshift-install in /installers"
+    assert not list(Path("/opt/ocp-bin").glob("openshift-install*")), "the image carries an openshift-install"
     print("oc", json.loads(run("oc", "version", "--client", "-o", "json"))["releaseClientVersion"])
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

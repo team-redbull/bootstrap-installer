@@ -21,12 +21,10 @@ RUN unzip /tmp/terraform_1.14.6_linux_amd64.zip -d /usr/local/bin/ \
 
 # No argocd CLI: ArgoCD hub registration (ocp_bootstrap/argocd.py) runs through `oc`.
 
-# OCP binaries — download from your mirror and place in bin/ before building
-# (scripts/fetch_binaries.sh <version>... does it from mirror.openshift.com).
-# One openshift-install-<version> per OCP version you need (e.g.
-# bin/openshift-install-4.22, bin/openshift-install-5.0) plus bin/oc and bin/helm
-# (renders Cilium). All get baked into the image; switching versions is just a config
-# change (openshift_version in the site/cluster yaml) — no Dockerfile edit needed.
+# bin/oc and bin/helm (renders Cilium): scripts/fetch_binaries.sh <version> puts them there.
+# No openshift-install: a run takes the one of the release it installs from the site's
+# mirror, with this oc (ocp_bootstrap/installer.py). So any mirrored release installs
+# with the same image, and the image is 1.3 GB smaller.
 #
 # Dedicated dir (not /usr/local/bin) so nothing in bin/ can collide with or
 # overwrite base-image binaries (python3, sh, etc). Found through PATH.

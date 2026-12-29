@@ -4,7 +4,7 @@ One image installs OpenShift 4.20, 4.22 and 5.0, each with OVN-Kubernetes or wit
 open-source Cilium. Both are chosen in the site profile or the cluster config:
 
 ```yaml
-openshift_version: "5.0"      # a minor, IN QUOTES (YAML reads 4.20 as 4.2); default "4.20"
+openshift_version: "5.0"      # or exactly, "5.0.7". IN QUOTES (YAML reads 4.20 as 4.2); default "4.20"
 cni: Cilium                   # default OVNKubernetes
 cilium_image_registry: mirror.registry.example.local:5000   # only for Cilium
 ```
@@ -13,14 +13,34 @@ A config that sets none of these installs what it did before: 4.20 with OVN-Kube
 
 ## Versions
 
-| `openshift_version` | Release in the image | Nodes run | Images come from |
+| `openshift_version` | Release it installs | Nodes run | Images come from |
 |---|---|---|---|
 | `"4.20"` | 4.20.51 | RHCOS 9 | `quay.io/openshift-release-dev/ocp-v4.0-art-dev` |
 | `"4.22"` | 4.22.27 | RHCOS 9 | `quay.io/openshift-release-dev/ocp-v4.0-art-dev` |
 | `"5.0"` | 5.0.6 | RHCOS 10 | `quay.io/openshift-release-dev/ocp-v5.0-art-dev` |
 
-`openshift-install` installs exactly the release it was built from. The image's releases
-are `OCP_VERSIONS` in `.github/workflows/image.yml`; the run logs the one it uses.
+CI tests these releases. **Any other release of them, such as 4.22.30, installs with the same
+image:** mirror it, and name it exactly, `openshift_version: "4.22.30"`. The run logs the release
+it installs.
+
+### Where openshift-install comes from
+
+**From your mirror.** `openshift-install` installs exactly the release it was built from, and every
+release holds its own, in its `installer` image. The run takes it from there with `oc` (about
+500 MB) and deletes it once the ignition configs exist. It needs nothing new in the config:
+
+- the registry and path: the `image_mirrors` entry for `quay.io/openshift-release-dev/ocp-release`.
+  The release must be there under the tag `<version>-x86_64`, as `oc adm release mirror` and
+  `oc-mirror` write it;
+- the login: `config/pull-secret.json`;
+- the registry's CA, if it is a private one: `config/additional-trust-bundle.pem`.
+
+The container must reach that registry, and the work directory needs 1 GB free. A release that is
+not in the mirror stops the run before it creates anything.
+
+To use a binary of your own instead, set `openshift_install_bin` to its path. **A config that still
+names one from an older image (`openshift-install-4.20`) must drop that line**: the image no longer
+has it, and the run stops and says so.
 
 ### Before the first install of a version
 

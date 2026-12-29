@@ -1,17 +1,21 @@
 """Which OpenShift release a run installs, and what depends on it.
 
-`openshift_version` (a minor, "5.0") picks the openshift-install binary and the RHCOS
-template. The binary itself then says which release it is: it installs the release it
-was built from, whatever its file name says.
+`openshift_version` names it: exactly ("4.22.30"), or as a minor ("4.22") for the release
+RELEASES has for it. That release's own openshift-install comes from the site's mirror
+(installer.fetch_installer). A binary of your own (`openshift_install_bin`) says itself
+which release it installs.
 """
 import re
 import shutil
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from .utils import run_cmd
 
 DEFAULT_MINOR = "4.20"
+
+# The release a minor alone stands for. CI tests exactly these (OCP_VERSIONS in image.yml).
+RELEASES = {"4.20": "4.20.51", "4.22": "4.22.27", "5.0": "5.0.6"}
 
 # Kubernetes of each minor this tool knows (`helm template --kube-version`).
 KUBERNETES = {"4.20": "1.33.0", "4.21": "1.34.0", "4.22": "1.35.0", "5.0": "1.36.0"}
@@ -19,6 +23,7 @@ KUBERNETES = {"4.20": "1.33.0", "4.21": "1.34.0", "4.22": "1.35.0", "5.0": "1.36
 RELEASE_REPO = "quay.io/openshift-release-dev/ocp-release"
 
 _MINOR = re.compile(r"\d+\.\d+")
+_VERSION = re.compile(r"(\d+\.\d+)(\.\d+(-[0-9A-Za-z.-]+)?)?")
 _VERSION_LINE = re.compile(r"^\S+ v?(\d+\.\d+)(\.\S+)$", re.MULTILINE)
 
 
@@ -28,7 +33,7 @@ class ReleaseError(RuntimeError):
 
 @dataclass(frozen=True)
 class Release:
-    version: str  # 5.0.6; only the minor when no binary was asked
+    version: str  # 5.0.6
     minor: str    # 5.0
 
     @property
@@ -46,35 +51,48 @@ def _check_minor(value: Any, key: str) -> str:
     return value
 
 
-def select_installer(profile: Dict[str, Any]) -> None:
-    """Fill in openshift_install_bin from openshift_version. A configured path stays."""
-    minor = DEFAULT_MINOR
-    if profile.get("openshift_version") is not None:
-        minor = _check_minor(profile["openshift_version"], "openshift_version")
-    if not profile.get("openshift_install_bin"):
-        profile["openshift_install_bin"] = f"openshift-install-{minor}"
+def asked_release(profile: Dict[str, Any]) -> Release:
+    """The release openshift_version names."""
+    value = profile.get("openshift_version")
+    if value is None:
+        value = DEFAULT_MINOR
+    match = _VERSION.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ReleaseError(
+            f'openshift_version: expected a version in quotes, such as "4.22" or "4.22.27", got {value!r} '
+            "(without quotes YAML reads 4.20 as 4.2)"
+        )
+    version = value if match[2] else RELEASES.get(match[1])
+    if not version:
+        raise ReleaseError(
+            f'openshift_version "{value}": name the exact release in your mirror, such as "{value}.9" '
+            f"(a minor alone works for {', '.join(RELEASES)})"
+        )
+    return Release(version=version, minor=match[1])
 
 
-def detect_release(profile: Dict[str, Any]) -> Release:
-    """The release openshift_install_bin installs; openshift_version, when set, must agree."""
-    wanted = profile.get("openshift_version")
-    binary = shutil.which(profile["openshift_install_bin"])
-    if not binary:
-        # Only with --skip-ignition: validate_prerequisites() refused every other run.
-        minor = wanted or DEFAULT_MINOR
-        return Release(version=minor, minor=minor)
-
+def binary_release(binary: str) -> Release:
+    """The release an openshift-install installs: the one it was built from, whatever its file name says."""
     output = run_cmd([binary, "version"]).stdout
     match = _VERSION_LINE.search(output)
     if not match:
         raise ReleaseError(f"cannot read a version from `{binary} version`: {output[:200]!r}")
-    minor = match[1]
-    if wanted and wanted != minor:
+    return Release(version=match[1] + match[2], minor=match[1])
+
+
+def choose_release(profile: Dict[str, Any]) -> Release:
+    """The configured openshift_install_bin's release, which openshift_version must agree with; else the asked one."""
+    binary = shutil.which(profile.get("openshift_install_bin") or "")
+    if not binary:
+        return asked_release(profile)
+    found = binary_release(binary)
+    wanted = profile.get("openshift_version")
+    if wanted is not None and wanted not in (found.minor, found.version):
         raise ReleaseError(
             f"openshift_version is {wanted}, but openshift_install_bin ({profile['openshift_install_bin']}) "
-            f"installs {minor}{match[2]}: remove openshift_install_bin from the config, or correct one of them"
+            f"installs {found.version}: remove openshift_install_bin from the config, or correct one of them"
         )
-    return Release(version=minor + match[2], minor=minor)
+    return found
 
 
 def select_vm_template(profile: Dict[str, Any], cluster_cfg: Dict[str, Any], minor: str) -> None:
@@ -91,10 +109,15 @@ def select_vm_template(profile: Dict[str, Any], cluster_cfg: Dict[str, Any], min
     profile["vm_template"] = by_minor[minor]
 
 
+def mirror_of(repo: str, image_mirrors: List[Dict[str, str]]) -> Optional[str]:
+    """Where image_mirrors has `repo`. An entry for a parent path covers it; the most specific entry wins."""
+    pairs = [(str(e.get("source", "")).rstrip("/"), str(e.get("mirror", "")).rstrip("/")) for e in image_mirrors]
+    for source, mirror in sorted(pairs, key=lambda pair: len(pair[0]), reverse=True):
+        if source and (repo == source or repo.startswith(source + "/")):
+            return mirror + repo[len(source):]
+    return None
+
+
 def unmirrored_repos(release: Release, image_mirrors: List[Dict[str, str]]) -> List[str]:
-    """The release's source repositories no image_mirrors entry covers (a parent path covers)."""
-    sources = [str(entry.get("source", "")).rstrip("/") for entry in image_mirrors or []]
-    return [
-        repo for repo in (RELEASE_REPO, release.component_repo)
-        if not any(repo == source or repo.startswith(source + "/") for source in sources if source)
-    ]
+    """The release's source repositories no image_mirrors entry covers."""
+    return [repo for repo in (RELEASE_REPO, release.component_repo) if mirror_of(repo, image_mirrors) is None]

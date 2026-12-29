@@ -1,8 +1,60 @@
 import logging
+import re
 import shutil
+import tempfile
 from pathlib import Path
+from typing import Dict, List
 
+import yaml
+
+from .constants import PULL_SECRET_FILE, TRUST_BUNDLE_FILE
+from .release import RELEASE_REPO, Release, ReleaseError, binary_release, mirror_of
 from .utils import run_cmd
+
+
+def fetch_installer(
+    release: Release, image_mirrors: List[Dict[str, str]], dest: Path, logger: logging.Logger
+) -> str:
+    """Take openshift-install out of the release in the site's mirror: every release holds its own.
+
+    oc applies the mirrors to digests, never to tags, so the mirror itself is asked for the
+    release's digest first. The binary is then taken by quay.io's name for that digest: oc
+    writes the name into it, and it installs the release under it. That makes it the same
+    binary as Red Hat's download, and nodes check the release's signature by that name.
+    """
+    tag = f"{mirror_of(RELEASE_REPO, image_mirrors)}:{release.version}-x86_64"
+    logger.info(f"=== Taking openshift-install {release.version} from {tag} (about 500 MB) ===")
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+
+    login = ["-a", str(PULL_SECRET_FILE)]
+    # Go adds the certificates in this folder to the system's own.
+    env = {"SSL_CERT_DIR": str(TRUST_BUNDLE_FILE.parent)} if TRUST_BUNDLE_FILE.exists() else None
+    try:
+        digest = run_cmd(
+            ["oc", "adm", "release", "info", *login, "-o", "jsonpath={.digest}", tag], logger=logger, env=env
+        ).stdout.strip()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ReleaseError(f"no digest for {tag}: {digest[:200]!r}")
+        with tempfile.TemporaryDirectory() as tmp:
+            mirrors = Path(tmp) / "mirrors.yaml"
+            mirrors.write_text(yaml.safe_dump({
+                "apiVersion": "config.openshift.io/v1", "kind": "ImageDigestMirrorSet", "metadata": {"name": "site"},
+                "spec": {"imageDigestMirrors": [{"source": e["source"], "mirrors": [e["mirror"]]} for e in image_mirrors]},
+            }))
+            run_cmd(["oc", "adm", "release", "extract", *login, f"--idms-file={mirrors}", "--command=openshift-install",
+                     f"--to={dest}", f"{RELEASE_REPO}@{digest}"], logger=logger, env=env)
+    except RuntimeError as e:
+        raise ReleaseError(
+            f"cannot take openshift-install from the mirror. Is OpenShift {release.version} mirrored as {tag}, "
+            f"and does {PULL_SECRET_FILE.name} have a login for that registry? {e}"
+        ) from e
+
+    binary = str(dest / "openshift-install")
+    found = binary_release(binary)
+    if found != release:
+        raise ReleaseError(f"{tag} holds the openshift-install of {found.version}, not of {release.version}")
+    return binary
 
 
 def create_manifests(install_bin: str, install_dir: Path, logger: logging.Logger) -> None:

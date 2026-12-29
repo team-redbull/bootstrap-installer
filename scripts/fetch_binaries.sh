@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Puts the binaries the Dockerfile COPYs, and this repo does not hold, in place:
 #
-#   bin/openshift-install-<major.minor>  one per OpenShift version given
 #   bin/oc                               from the LAST version given (give the newest last)
 #   bin/helm                             renders the Cilium chart (cilium/)
 #   utils_bin/terraform_<v>_linux_amd64.zip  the version the Dockerfile names
+#
+# and one that is NOT for the image, only for its test (tests/in_image.py):
+#
+#   installers/openshift-install-<major.minor>  one per OpenShift version given
 #
 # Every download is checked against its published sha256 (mirror.openshift.com's
 # sha256sum.txt, HashiCorp's SHA256SUMS); terraform's also against the Git LFS
@@ -41,7 +44,7 @@ check() {
   (cd "$work" && printf '%s\n' "$line" | sha256sum --check --quiet -)
 }
 
-mkdir -p bin utils_bin
+mkdir -p bin installers utils_bin
 
 for version in "$@"; do
   if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -56,7 +59,7 @@ for version in "$@"; do
     check sha256sum.txt "$tarball"
   done
   tar -xzf "$work/openshift-install-linux.tar.gz" -C "$work" openshift-install
-  mv "$work/openshift-install" "bin/openshift-install-$minor"
+  mv "$work/openshift-install" "installers/openshift-install-$minor"
   tar -xzf "$work/openshift-client-linux.tar.gz" -C "$work" oc
   mv "$work/oc" bin/oc
   rm -f "$work"/*.tar.gz
@@ -93,5 +96,5 @@ if [ -n "$pointer_oid" ]; then
 fi
 mv "$work/$zip" "utils_bin/$zip"
 
-chmod +x bin/*
-ls -l bin "utils_bin/$zip"
+chmod +x bin/* installers/*
+ls -l bin installers "utils_bin/$zip"

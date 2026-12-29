@@ -24,6 +24,8 @@ defaults.yaml                          │
    .7    bootstrap               the network plugin's input
    .254  gateway)
      │
+     ├──> your mirror         (openshift-install of the release to install)
+     │
      ├──> openshift-install   (manifests → inject the network plugin's → ignition)
      │
      ├──> Wildcard DNS API    (*.apps → all 3 infra IPs)
@@ -50,11 +52,11 @@ defaults.yaml                          │
 | Tool                     | Purpose                                            |
 | ------------------------ | -------------------------------------------------- |
 | Python 3.10+             | Run this tool                                      |
-| `openshift-install-<version>` | Generate manifests and ignition configs       |
+| The release in your mirror | `openshift-install` is taken from it, with `oc`   |
 | `helm`                   | Render Cilium (only with `cni: Cilium`)            |
 | `terraform` ≥ 1.0        | Provision vSphere VMs                              |
 | `nsupdate`               | The nodes' and the API's DNS records (terraform runs it) |
-| `oc` CLI                 | CSR approval loop; ArgoCD hub cluster registration |
+| `oc` CLI                 | `openshift-install` from the mirror; CSR approval loop; ArgoCD hub cluster registration |
 
 The tool validates all required binaries at startup before any provisioning work begins.
 
@@ -97,7 +99,7 @@ unzip utils_bin/terraform_*_linux_amd64.zip -d /usr/local/bin/
 chmod +x /usr/local/bin/terraform
 ```
 
-`openshift-install` and `oc` must be obtained separately from your Red Hat mirror and placed on `PATH`.
+`oc` must be obtained separately from your Red Hat mirror and placed on `PATH`. `openshift-install` comes from the release in your mirror, on every run ([docs/VERSIONS_AND_CNI.md](docs/VERSIONS_AND_CNI.md)).
 
 ### 3. Terraform providers
 
@@ -212,7 +214,7 @@ vlan_id: 105
 vm_network: VLAN105-OCP
 
 # Optional: version and network plugin (docs/VERSIONS_AND_CNI.md)
-# openshift_version: "5.0"          # a minor, in quotes; default "4.20"
+# openshift_version: "5.0"          # or exactly, "5.0.7"; in quotes; default "4.20"
 # cni: Cilium                       # default OVNKubernetes
 
 # Optional: compute nodes (workers — infra nodes handle all workloads by default)
@@ -361,9 +363,9 @@ bootstrap-installer/
 │   ├── network.py                    # VLAN allocation + IP calculation
 │   ├── renderer.py                   # Jinja2 template rendering
 │   ├── site.py                       # Three-layer config merge
-│   ├── release.py                    # OpenShift version: binary, RHCOS template, mirrors
+│   ├── release.py                    # OpenShift version: release, RHCOS template, mirrors
 │   ├── cni.py                        # Network plugin: OVN-Kubernetes or Cilium manifests
-│   ├── installer.py                  # openshift-install wrapper
+│   ├── installer.py                  # openshift-install: from the mirror, and its wrapper
 │   ├── terraform.py                  # Terraform init/plan/apply/destroy
 │   ├── dns.py                        # Wildcard DNS API call
 │   ├── csr.py                        # CSR approval loop
@@ -451,17 +453,16 @@ Packaging as a container image bundles Python, all binaries, and Terraform provi
 
 ### Prebuilt image (CI)
 
-Every push to `main` builds and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` (`.github/workflows/image.yml`, linux/amd64), with one `openshift-install-<major.minor>` per release in the workflow's `OCP_VERSIONS`. Mirror that image instead of building one; the job summary of each run lists its tags and digest. Every release in `OCP_VERSIONS` must also be in the air-gapped mirror: `openshift-install` installs the release it was built from.
+Every push to `main` builds and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` (`.github/workflows/image.yml`, linux/amd64). Mirror that image instead of building one; the job summary of each run lists its tags and digest. It holds no `openshift-install`: a run takes the one of the release it installs from your mirror, so a new OpenShift release needs no new image.
 
 To build by hand instead, follow the steps below.
 
 ### 1. Prepare OCP binaries (internet-connected machine)
 
-The `openshift-install`, `oc` and `helm` binaries are not committed to this repo. `scripts/fetch_binaries.sh 4.20.51 4.22.27 5.0.6` (oldest first) downloads them, each checked against its sha256, along with the terraform zip the Dockerfile copies. Or download them from your mirror registry and place them in `bin/` at the repo root before building:
+The `oc` and `helm` binaries are not committed to this repo. `scripts/fetch_binaries.sh 5.0.6` downloads them, each checked against its sha256, along with the terraform zip the Dockerfile copies. Or download them from your mirror registry and place them in `bin/` at the repo root before building:
 
 ```
 bin/
-  openshift-install-4.20    ← from your mirror (linux/amd64)
   oc                        ← from OCP client tarball (linux/amd64)
   helm                      ← from get.helm.sh (linux/amd64)
 ```
