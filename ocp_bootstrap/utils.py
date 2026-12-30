@@ -37,8 +37,9 @@ def run_cmd(
     cwd: Optional[Path] = None,
     logger: Optional[logging.Logger] = None,
     env: Optional[Dict] = None,
+    stdin: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
-    """Run a subprocess with logging. Raises RuntimeError on non-zero exit."""
+    """Run a subprocess with logging, `stdin` as its input. Raises RuntimeError on non-zero exit."""
     cmd_str = " ".join(str(c) for c in cmd)
     if logger:
         logger.info(f"Running: {cmd_str}")
@@ -46,7 +47,7 @@ def run_cmd(
     merged_env = {**os.environ, **(env or {})}
 
     result = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, env=merged_env
+        cmd, cwd=cwd, capture_output=True, text=True, env=merged_env, input=stdin
     )
 
     if logger:
@@ -73,14 +74,21 @@ def validate_prerequisites(
     missing = []
     checks = []
 
+    fetches_installer = False
     if not getattr(args, "skip_ignition", False):
-        checks.append(
-            ("openshift-install", profile.get("openshift_install_bin", "openshift-install-4.20"))
-        )
+        if profile.get("openshift_install_bin"):
+            checks.append(("openshift_install_bin (remove it from the config to take openshift-install "
+                           "from the mirror)", profile["openshift_install_bin"]))
+        else:
+            fetches_installer = not getattr(args, "destroy", False)
+        if str(profile.get("cni")).lower() == "cilium":
+            checks.append(("helm (renders Cilium)", profile.get("helm_bin", "helm")))
     if not getattr(args, "skip_terraform", False):
         checks.append(("terraform", profile.get("terraform_bin", "terraform")))
+        if not getattr(args, "destroy", False):
+            checks.append(("nsupdate (the API's and the nodes' DNS records)", "nsupdate"))
 
-    need_oc = (
+    need_oc = fetches_installer or (
         not getattr(args, "skip_csr", False) and not getattr(args, "skip_terraform", False)
     ) or bool(profile.get("argocd_hub_api_url"))
     if need_oc:

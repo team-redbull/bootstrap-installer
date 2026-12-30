@@ -22,9 +22,12 @@ cluster_id     = "{{ cluster_name }}"
 base_domain    = "{{ base_domain }}"
 cluster_domain = "{{ cluster_name }}.{{ base_domain }}"
 
+dns_update_server = "{{ dns_update_server | default('', true) }}"
+
 # Network
 machine_cidr = "{{ machine_network_cidr }}"
 gateway_ip   = "{{ gateway }}"
+node_mtu     = {{ node_mtu }}
 
 # Bootstrap
 bootstrap_ignition_path = "{{ ignition_dir }}/bootstrap.ign"

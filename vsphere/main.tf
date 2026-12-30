@@ -12,24 +12,28 @@ module "mgmt_dns_a_records" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.mgmt_fqdns, local.mgmt_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "compute_dns_a_record" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.compute_fqdns, var.compute_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "infra_dns_a_record" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.infra_fqdns, var.infra_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "api_dns_a_records" {
   source = "./api_a_record"
   ip_addresses = local.mgmt_ips
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 provider "vsphere" {
@@ -102,6 +106,7 @@ module "bootstrap" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = 2
   memory = 8192
@@ -128,6 +133,7 @@ module "control_plane_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.control_plane_num_cpus
   memory = var.control_plane_memory
@@ -155,6 +161,7 @@ module "compute_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.compute_num_cpus
   memory = var.compute_memory
@@ -181,6 +188,7 @@ module "infra_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.infra_num_cpus
   memory = var.infra_memory

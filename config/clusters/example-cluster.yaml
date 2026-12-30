@@ -6,7 +6,12 @@ site: site-a
 
 # Network
 segment: 10.0.5.0/24   # CIDR for this cluster; omit to auto-allocate via VLAN Manager
-vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs
+vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs; the end of its name is enough
+
+# Optional: OpenShift version (in quotes; "5.0", or exactly "5.0.7") and network plugin
+# openshift_version: "5.0"         # default "4.20"
+# cni: Cilium                      # default OVNKubernetes
+# cilium_image_registry: mirror.registry.example.local:5000
 
 # Optional: compute nodes (workers)
 # By default no compute nodes are created — infra nodes handle all workloads.
@@ -17,8 +22,6 @@ vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs
 # compute_disk_size: 120           # GB
 
 # Optional: override any site or global default for this specific cluster
-# wildcard_dns_api_url: http://other-dns-api/api/wildcard
-# openshift_install_bin: /opt/ocp-bin/openshift-install-4.21
 # terraform_dir: /opt/ocp-terraform-dev
 
 # Optional: ArgoCD hub registration

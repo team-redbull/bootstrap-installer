@@ -26,8 +26,10 @@ vsphere/terraform.tfvars
 # Generated at runtime by bootstrap tool (filesystem_mirror CLI config)
 **/.providers.tfrc
 
-# OCP binaries the image bakes in (Dockerfile; scripts/fetch_binaries.sh) — never committed
+# Binaries scripts/fetch_binaries.sh downloads — never committed: bin/ goes into the image,
+# installers/ is what CI tests it with
 /bin/
+/installers/
 
 # Binaries — utils_bin/ is intentionally NOT ignored — large files are tracked via Git LFS
 # (.gitattributes: utils_bin/* filter=lfs diff=lfs merge=lfs -text)
@@ -40,6 +42,12 @@ config/additional-trust-bundle.pem
 # Cluster output lives in clusters/<name>/ (default work dir is inside this repo).
 # Credentials are excluded; everything else (tfstate, ignition, configs) is tracked
 # so clusters can be resumed from another machine after a git clone.
-clusters/*/auth/          # kubeconfig + kubeadmin-password
-clusters/*/*.log          # runtime logs (large, not useful to track)
-clusters/*/install/       # openshift-install working dir (large, regeneratable)
+# (git allows no comment after a pattern: it would be part of the pattern.)
+# kubeconfig + kubeadmin-password
+clusters/*/auth/
+# runtime logs (large, not useful to track)
+clusters/*/*.log
+# openshift-install working dir (large, regeneratable)
+clusters/*/install/
+# the openshift-install taken from the mirror, if a run was cut off
+clusters/*/.installer/

@@ -60,6 +60,11 @@ variable "gateway" {
   description = "Gateway IP for the cluster network."
 }
 
+variable "mtu" {
+  type        = number
+  description = "MTU of the VM's network card."
+}
+
 variable "memory" {
   type = number
 }

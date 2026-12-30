@@ -12,7 +12,11 @@ vsphere_cluster: Cluster-Prod-01
 vsphere_datastore_cluster: DSC-Prod-SiteA
 vsphere_dvs_name: DVS-Prod-SiteA
 vsphere_folder: /DC-SiteA/vm/OCP-Clusters
-vm_template: rhcos-420
+# RHCOS template per OpenShift version; or one `vm_template: <name>` for all of them.
+vm_templates:
+  "4.20": rhcos-420
+  "4.22": rhcos-422
+  "5.0": rhcos-500
 
 # Network
 base_domain: ocp.example.local
@@ -20,6 +24,9 @@ search_domain: example.local
 dns_servers:
   - 10.100.0.10
   - 10.100.0.11
+ntp_servers:
+  - ntp1.example.local
+  - ntp2.example.local
 
-# Override image_mirrors, wildcard_dns_api_url, or vlan_manager_url here
+# Override image_mirrors or vlan_manager_url here
 # if this site uses different endpoints than the defaults.

@@ -76,9 +76,21 @@ variable "cluster_domain" {
   description = "Full cluster domain (e.g. mce-prod-01.example.com)."
 }
 
+variable "dns_update_server" {
+  type        = string
+  default     = ""
+  description = "DNS server that takes the records (nsupdate). Empty: the one the resolver's SOA record names."
+}
+
 variable "machine_cidr" {
   type        = string
   description = "Machine network CIDR (e.g. 10.0.5.0/24)."
+}
+
+variable "node_mtu" {
+  type        = number
+  default     = 9000
+  description = "MTU of every VM's network card; the port group's switch and the physical ports must carry it."
 }
 
 variable "gateway_ip" {

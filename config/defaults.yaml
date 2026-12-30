@@ -6,7 +6,8 @@
 # --- IP allocation offsets from the network address -------------------------
 # No VIPs — DNS round-robin across all nodes in each role:
 #   api/api-int  → all control plane IPs  (Terraform exec provisioner)
-#   *.apps       → all infra IPs           (Python API call)
+#   avi          → all infra IPs           (not made by this tool; ingress and *.apps
+#                                           are CNAMEs to it: README, "DNS topology")
 #
 # Default layout:
 #   .1-.3  = infra nodes       (ingress)
@@ -38,11 +39,37 @@ compute_disk_size: 120           # GB
 
 bootstrap_disk_size: 100         # GB
 
+# --- OpenShift version and network plugin ------------------------------------
+# Usually set per site or per cluster. The version is IN QUOTES (YAML reads 4.20 as 4.2):
+# "4.20", "4.22" or "5.0" for the release this tool was tested with, or exactly, "4.22.30".
+# That release must be in the mirror (image_mirrors below): its openshift-install is taken
+# from there. The minor picks the RHCOS template from the site's vm_templates.
+# openshift_version: "4.20"      # the default
+# cni: OVNKubernetes             # the default; or Cilium
+# cilium_image_registry: mirror.registry.example.local:5000   # required with Cilium: holds cilium/*
+# cilium_values: {}              # Helm values merged on top of templates/cilium-values.yaml.j2
+
 # --- OpenShift cluster networking --------------------------------------------
 # Override in the site profile if your environment uses different ranges.
 cluster_network_cidr: 10.132.0.0/14
 cluster_network_host_prefix: 23
 service_network_cidr: 172.31.0.0/16
+
+# --- Node network cards and clocks -------------------------------------------
+# MTU of the VMs' network cards. The pods get what is left: with OVN-Kubernetes 100 less, 8900.
+# The distributed switch, the physical ports and bare-metal servers added later must carry it:
+# a site whose network does not have jumbo frames sets 1500.
+node_mtu: 9000
+# Time servers of the masters and workers (/etc/chrony.conf, each with iburst). Set them per
+# site: without any, the nodes keep RHCOS's own, which are on the internet.
+ntp_servers: []
+
+# --- DNS updates -------------------------------------------------------------
+# The DNS server that takes this tool's records (nsupdate: api, api-int, the nodes' A and PTR).
+# Empty: nsupdate asks the container's own resolver which server has the zone. Set it per site
+# when the container runs in a Kubernetes cluster: CoreDNS there answers for every reverse zone
+# (in-addr.arpa) itself, gets the PTR updates, and refuses them with NOTIMP.
+dns_update_server: ""
 
 # --- Mirror registry ---------------------------------------------------------
 # One entry per source registry. Override per site/cluster if mirrors differ.
@@ -50,6 +77,8 @@ image_mirrors:
   - source: quay.io/openshift-release-dev/ocp-release
     mirror: mirror.registry.example.local:5000/openshift/release
   - source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
+    mirror: mirror.registry.example.local:5000/openshift/release
+  - source: quay.io/openshift-release-dev/ocp-v5.0-art-dev     # OpenShift 5
     mirror: mirror.registry.example.local:5000/openshift/release
   - source: registry.redhat.io
     mirror: mirror.registry.example.local:5000
@@ -62,11 +91,9 @@ image_mirrors:
 #   config/additional-trust-bundle.pem    (optional, self-signed mirror CA)
 
 # --- Tool paths --------------------------------------------------------------
-# Default OCP version's installer binary. Image can carry multiple
-# openshift-install-<version> binaries (see Dockerfile) — pick another version
-# per site/cluster by overriding openshift_install_bin, no rebuild needed as
-# long as that version's binary was baked in.
-openshift_install_bin: /opt/ocp-bin/openshift-install-4.20
+# openshift-install comes from the mirror, with oc (docs/VERSIONS_AND_CNI.md). Set a path
+# here only to use a binary of your own instead:
+# openshift_install_bin: /opt/other/openshift-install
 terraform_bin: /usr/local/bin/terraform
 # terraform_dir defaults to the vsphere/ folder inside the cloned repo (auto-resolved).
 # Override here only if you keep the Terraform code somewhere else.
@@ -78,15 +105,12 @@ terraform_bin: /usr/local/bin/terraform
 terraform_plugin_dir: ./providers
 
 # --- vSphere tag guard -------------------------------------------------------
-# Checked in Python (ocp_bootstrap/vsphere_check.py) before any provisioning —
-# bootstrap aborts if vsphere_cluster lacks this tag. Leave empty to skip.
-vsphere_required_tag_category: "is_nvm_Allowed"
-vsphere_required_tag_name: "yes"
+# Off by default: a site that marks the compute clusters it allows sets both in its profile,
+# and a run stops before any provisioning if vsphere_cluster lacks that tag.
+vsphere_required_tag_category: ""
+vsphere_required_tag_name: ""
 
 # --- APIs --------------------------------------------------------------------
-# Wildcard DNS API (*.apps records; api/api-int handled by Terraform exec provisioner)
-wildcard_dns_api_url: http://dns-api.example.local:8080/api/wildcard
-
 # VLAN Manager — omit vlan_manager_url in the cluster config to use it for auto-allocation
 vlan_manager_url: http://vlan-manager.example.local:8000
 vlan_manager_vrf: default

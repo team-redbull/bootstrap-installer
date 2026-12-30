@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from .constants import ARGOCD_ACCOUNT_FILE
 from .utils import run_cmd
 
 
@@ -19,7 +20,7 @@ def register_cluster_in_argocd(
 ) -> None:
     """Register the spoke cluster in ArgoCD on the hub cluster.
 
-    Creates an argocd-manager ServiceAccount on the spoke cluster with a
+    Makes sure the spoke has the argocd-manager ServiceAccount with its
     non-expiring token, then applies the ArgoCD cluster Secret to the hub.
     """
     hub_api_url = profile["argocd_hub_api_url"]
@@ -39,48 +40,22 @@ def register_cluster_in_argocd(
     logger.info("=== Registering cluster in ArgoCD hub ===")
     spoke_env = {"KUBECONFIG": str(kubeconfig_path)}
 
-    # Step 1: Create argocd-manager ServiceAccount (idempotent via apply)
-    _apply_to_spoke(
-        {
-            "apiVersion": "v1",
-            "kind": "ServiceAccount",
-            "metadata": {"name": "argocd-manager", "namespace": "kube-system"},
-        },
-        spoke_env,
-        logger,
-    )
+    # Step 1: the account, its token Secret and its cluster-admin binding. The install made them
+    # (manifests.py); a cluster of before 2026-12-30 has none, and `apply` changes nothing otherwise.
+    run_cmd(["oc", "apply", "-f", str(ARGOCD_ACCOUNT_FILE)], env=spoke_env, logger=logger)
 
-    # Step 2: Create static SA token Secret (non-expiring, populated by token controller)
-    _apply_to_spoke(
-        {
-            "apiVersion": "v1",
-            "kind": "Secret",
-            "metadata": {
-                "name": "argocd-manager-token",
-                "namespace": "kube-system",
-                "annotations": {"kubernetes.io/service-account.name": "argocd-manager"},
-            },
-            "type": "kubernetes.io/service-account-token",
-        },
-        spoke_env,
-        logger,
-    )
-
-    # Step 3: Bind argocd-manager to cluster-admin
-    run_cmd(["oc", "adm", "policy", "add-cluster-role-to-user", "cluster-admin", "-z", "argocd-manager", "-n", "kube-system"], env=spoke_env, logger=logger)
-
-    # Step 4: Wait for token controller to populate the Secret
+    # Step 2: Wait for token controller to populate the Secret
     sa_token = _wait_for_sa_token(spoke_env, logger)
 
-    # Step 5: Get spoke API server URL
+    # Step 3: Get spoke API server URL
     api_result = run_cmd(["oc", "whoami", "--show-server"], env=spoke_env, logger=logger)
     spoke_api_url = api_result.stdout.strip()
 
-    # Step 6: Get spoke CA cert from kube-root-ca.crt ConfigMap
+    # Step 4: Get spoke CA cert from kube-root-ca.crt ConfigMap
     ca_result = run_cmd(["oc", "get", "cm", "kube-root-ca.crt", "-n", "kube-system", "-o", r"jsonpath={.data.ca\.crt}"], env=spoke_env, logger=logger)
     ca_data_b64 = base64.b64encode(ca_result.stdout.strip().encode()).decode()
 
-    # Step 7: Build ArgoCD cluster Secret and apply to hub
+    # Step 5: Build ArgoCD cluster Secret and apply to hub
     argocd_config = {
         "bearerToken": sa_token,
         "tlsClientConfig": {
@@ -118,17 +93,6 @@ def register_cluster_in_argocd(
         Path(tmp_path).unlink(missing_ok=True)
 
     logger.info(f"Cluster '{cluster_name}' registered in ArgoCD (namespace: {argocd_namespace}, hub: {hub_api_url})")
-
-
-def _apply_to_spoke(manifest: dict, env: dict, logger: logging.Logger) -> None:
-    """Write a manifest to a tempfile and apply it to the spoke cluster."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-        yaml.dump(manifest, f)
-        tmp_path = f.name
-    try:
-        run_cmd(["oc", "apply", "-f", tmp_path], env=env, logger=logger)
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
 
 
 def _wait_for_sa_token(env: dict, logger: logging.Logger, retries: int = 10, delay: float = 3.0) -> str:

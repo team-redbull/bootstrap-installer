@@ -1,6 +1,6 @@
 # ocp-bootstrap
 
-Automated OpenShift 4.20 UPI cluster provisioning on vSphere for disconnected (airgap) environments.
+Automated OpenShift UPI cluster provisioning on vSphere for disconnected (airgap) environments: OpenShift 4.20, 4.22 or 5.0, with OVN-Kubernetes or Cilium ([docs/VERSIONS_AND_CNI.md](docs/VERSIONS_AND_CNI.md)).
 
 Replaces a multi-hour manual process with a single command: cluster config YAML in → running cluster out.
 
@@ -21,27 +21,41 @@ defaults.yaml                          │
   IP Calculation    ──────────>   Template Rendering
   (.1-.3 infra                   install-config.yaml
    .4-.6 control plane           terraform.tfvars
-   .7    bootstrap               v4-internal-subnet.yaml
+   .7    bootstrap               the network plugin's input
    .254  gateway)
      │
-     ├──> openshift-install   (manifests → inject v4InternalSubnet → ignition)
+     ├──> your mirror         (openshift-install of the release to install)
      │
-     ├──> Wildcard DNS API    (*.apps → all 3 infra IPs)
+     ├──> openshift-install   (manifests → inject the network plugin's → ignition)
      │
      ├──> Terraform           (provision VMs + api/api-int DNS via exec provisioner)
      │
      ├──> CSR approval loop   (auto-approve until all nodes Ready)
+     │
+     ├──> nsupdate            (take the bootstrap out of api/api-int, once its job is done)
      │
      └──> ArgoCD registration (optional — register spoke into hub ArgoCD)
 ```
 
 **DNS topology — no VIPs, no load balancer required:**
 
-| Record                       | Resolves to                                     |
-| ---------------------------- | ----------------------------------------------- |
-| `api.<cluster>.<domain>`     | All 3 control plane IPs (round-robin A records) |
-| `api-int.<cluster>.<domain>` | All 3 control plane IPs (round-robin A records) |
-| `*.apps.<cluster>.<domain>`  | All 3 infra node IPs (round-robin A records)    |
+| Record                       | Resolves to                                     | Made by |
+| ---------------------------- | ----------------------------------------------- | ------- |
+| `api.<cluster>.<domain>`     | All 3 control plane IPs (round-robin A records) | this tool |
+| `api-int.<cluster>.<domain>` | All 3 control plane IPs (round-robin A records) | this tool |
+| `avi.<cluster>.<domain>`     | All 3 infra node IPs (round-robin A records)    | you, or `create-upi-cluster` |
+| `ingress.<cluster>.<domain>` | CNAME to `avi.<cluster>.<domain>`               | you, or `create-upi-cluster` |
+| `*.apps.<cluster>.<domain>`  | CNAME to `ingress.<cluster>.<domain>`           | you, or `create-upi-cluster` |
+
+This tool needs nothing but the DNS server for its own records (`nsupdate`). The three records of the ingress are
+made outside it: the `create-upi-cluster` workflow makes them through the DNS API. If you run this tool by hand, make
+them yourself before the CSR loop ends, because the cluster does not become Available without `*.apps`. The run
+prints them with their addresses.
+
+While the cluster installs, `api` and `api-int` also have the bootstrap's address. When the bootstrap is done (the
+cluster's ConfigMap `kube-system/bootstrap` says `complete`), the run removes that address. If it cannot, it prints the
+`nsupdate` command to run by hand and still ends well. It does not delete the bootstrap VM. The records' TTL is one
+day, so a resolver that cached the old answer may keep it until then.
 
 ---
 
@@ -50,9 +64,11 @@ defaults.yaml                          │
 | Tool                     | Purpose                                            |
 | ------------------------ | -------------------------------------------------- |
 | Python 3.10+             | Run this tool                                      |
-| `openshift-install-4.20` | Generate manifests and ignition configs            |
+| The release in your mirror | `openshift-install` is taken from it, with `oc`   |
+| `helm`                   | Render Cilium (only with `cni: Cilium`)            |
 | `terraform` ≥ 1.0        | Provision vSphere VMs                              |
-| `oc` CLI                 | CSR approval loop; ArgoCD hub cluster registration |
+| `nsupdate`               | The nodes' and the API's DNS records |
+| `oc` CLI                 | `openshift-install` from the mirror; CSR approval loop; ArgoCD hub cluster registration |
 
 The tool validates all required binaries at startup before any provisioning work begins.
 
@@ -75,7 +91,7 @@ Python packages required (`requirements.txt`):
 | ---------- | -------- | ------------------------------ |
 | `PyYAML`   | ≥ 6.0    | Config file parsing            |
 | `Jinja2`   | ≥ 3.1    | Template rendering             |
-| `requests` | ≥ 2.31   | DNS API + VLAN Manager calls   |
+| `requests` | ≥ 2.31   | VLAN Manager calls             |
 
 ### 2. Install binaries
 
@@ -95,7 +111,7 @@ unzip utils_bin/terraform_*_linux_amd64.zip -d /usr/local/bin/
 chmod +x /usr/local/bin/terraform
 ```
 
-`openshift-install` and `oc` must be obtained separately from your Red Hat mirror and placed on `PATH`.
+`oc` must be obtained separately from your Red Hat mirror and placed on `PATH`. `openshift-install` comes from the release in your mirror, on every run ([docs/VERSIONS_AND_CNI.md](docs/VERSIONS_AND_CNI.md)).
 
 ### 3. Terraform providers
 
@@ -137,11 +153,12 @@ image_mirrors:
     mirror: mirror.registry.example.local:5000/openshift/release
   - source: quay.io/openshift-release-dev/ocp-v4.0-art-dev
     mirror: mirror.registry.example.local:5000/openshift/release
+  - source: quay.io/openshift-release-dev/ocp-v5.0-art-dev     # OpenShift 5
+    mirror: mirror.registry.example.local:5000/openshift/release
   - source: registry.redhat.io
     mirror: mirror.registry.example.local:5000
 
 # APIs
-wildcard_dns_api_url: http://dns-api.example.local:8080/api/wildcard
 vlan_manager_url: http://vlan-manager.example.local:8000
 ```
 
@@ -161,7 +178,9 @@ vsphere_cluster: Cluster-Prod-01
 vsphere_datastore_cluster: DSC-Prod-SiteA
 vsphere_dvs_name: DVS-Prod-SiteA
 vsphere_folder: /DC-SiteA/vm/OCP-Clusters
-vm_template: rhcos-420
+vm_templates:                            # RHCOS template per OpenShift version
+  "4.20": rhcos-420
+  "5.0": rhcos-500
 
 # DNS / network
 base_domain: ocp.example.local
@@ -170,25 +189,23 @@ dns_servers:
   - 10.100.0.10
   - 10.100.0.11
 
-# Override image_mirrors, wildcard_dns_api_url, or vlan_manager_url here
+# Override image_mirrors or vlan_manager_url here
 # only if this site uses different endpoints than the defaults.
 ```
 
 #### vSphere tag guard
 
-`defaults.yaml` sets a safety check that runs before Terraform touches any
-VM:
+Off by default. A site that marks the compute clusters this tool may use with a
+vSphere tag names it in its profile:
 
 ```yaml
-vsphere_required_tag_category: "is_nvm_Allowed"
-vsphere_required_tag_name: "yes"
+vsphere_required_tag_category: "automation"
+vsphere_required_tag_name: "allowed"
 ```
 
-If set, bootstrap aborts (before Terraform runs, via a vCenter REST API
+Bootstrap then aborts (before Terraform runs, via a vCenter REST API
 check) unless `vsphere_cluster` (the compute cluster named in the site
-profile, e.g. `Cluster-Prod-01` above) carries that tag — guards against
-provisioning onto a compute cluster that wasn't cleared for this automation.
-Leave both empty to skip the check.
+profile, e.g. `Cluster-Prod-01` above) carries that tag.
 
 ### 3. Cluster config — `config/clusters/<cluster>.yaml`
 
@@ -202,8 +219,13 @@ site: site-a
 segment: 10.0.5.0/24
 vlan_id: 105
 
-# vSphere port group for this cluster's VMs
+# vSphere port group for this cluster's VMs: its name, or the end of it. An ACI port group
+# "tenant|app|EPG105" is found by "EPG105"
 vm_network: VLAN105-OCP
+
+# Optional: version and network plugin (docs/VERSIONS_AND_CNI.md)
+# openshift_version: "5.0"          # or exactly, "5.0.7"; in quotes; default "4.20"
+# cni: Cilium                       # default OVNKubernetes
 
 # Optional: compute nodes (workers — infra nodes handle all workloads by default)
 # compute_ip_offsets: [8, 9, 10]   # 3 compute nodes at .8, .9, .10
@@ -213,7 +235,7 @@ vm_network: VLAN105-OCP
 # argocd_hub_token: <sa-token>
 
 # Any key from defaults.yaml or the site profile can be overridden here
-# openshift_install_bin: /opt/ocp-bin/openshift-install-4.21
+# control_plane_memory: 32768
 ```
 
 ### Sensitive files (never committed)
@@ -239,14 +261,14 @@ export VSPHERE_PASSWORD="your-vcenter-password"
 ## Usage
 
 ```bash
-# Full bootstrap — ignition + DNS + Terraform + CSR approval (+ ArgoCD if configured)
+# Full bootstrap — ignition + Terraform + CSR approval (+ ArgoCD if configured)
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml
 
 # Generate configs only, no Terraform (dry-run / review)
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-terraform
 
 # Re-run Terraform only (ignition already exists)
-python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition --skip-dns
+python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition
 
 # Use a custom output directory
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --work-dir /tmp/ocp-dry-run
@@ -271,9 +293,11 @@ When `argocd_hub_api_url` is set in the cluster config, the bootstrap tool autom
 
 **How it works:**
 
-1. Creates an `argocd-manager` ServiceAccount in `kube-system` on the spoke cluster
-2. Creates a static (non-expiring) SA token Secret tied to that ServiceAccount
-3. Binds `argocd-manager` to the `cluster-admin` ClusterRole
+1. Every install creates the `argocd-manager` ServiceAccount in `kube-system`, with a non-expiring
+   token Secret and `cluster-admin` (`templates/argocd-serviceaccount.yaml`), also when this step is off.
+   To add the cluster to a hub by hand: `oc -n kube-system get secret argocd-manager-token`
+2. This step applies the same file again, for a cluster installed before that
+3. Waits for the token
 4. Applies an ArgoCD cluster Secret to the hub cluster's ArgoCD namespace
 
 The cluster Secret uses the `argocd.argoproj.io/secret-type: cluster` label — ArgoCD watches for these and automatically adds the cluster to its inventory (no project name needed; projects are separate from cluster registration).
@@ -305,7 +329,15 @@ CI (`.github/workflows/checks.yml`, on every pull request and every push to `mai
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt   # deptry reads the installed packages
+python -m pytest -q tests
 ruff check --select F401,F841 . && vulture bootstrap.py ocp_bootstrap && deptry .
+```
+
+The image build tests the image itself (`tests/in_image.py`): every OpenShift version in it, with both network plugins, up to the ignition configs. To run it on an image you built:
+
+```bash
+docker run --rm --network none -v "$PWD/tests/in_image.py:/tests/in_image.py:ro" \
+  --entrypoint python3 bootstrap-installer:<tag> /tests/in_image.py
 ```
 
 Fix a finding by deleting what is unused; code reached in a way vulture cannot see (by name, from a template) goes in `ignore_names` under `[tool.vulture]` in a `pyproject.toml`, with the reason. The tools are pinned exactly in `requirements-dev.txt`, since a new release can report new findings on unchanged code.
@@ -318,6 +350,7 @@ Fix a finding by deleting what is unused; code reached in a way vulture cannot s
 bootstrap-installer/
 ├── .github/workflows/checks.yml      # CI: unused code (see Checks)
 ├── bootstrap.py                      # Entrypoint
+├── cilium/                           # Cilium's Helm chart
 ├── requirements.txt
 ├── requirements-dev.txt              # Check tools, pinned (not in the image)
 ├── clusters/                         # Cluster output (default work dir — git-tracked)
@@ -342,16 +375,22 @@ bootstrap-installer/
 │   ├── network.py                    # VLAN allocation + IP calculation
 │   ├── renderer.py                   # Jinja2 template rendering
 │   ├── site.py                       # Three-layer config merge
-│   ├── installer.py                  # openshift-install wrapper
+│   ├── release.py                    # OpenShift version: release, RHCOS template, mirrors
+│   ├── cni.py                        # Network plugin: OVN-Kubernetes or Cilium manifests
+│   ├── manifests.py                  # Every cluster's: chrony MachineConfigs, Argo CD's ServiceAccount
+│   ├── installer.py                  # openshift-install: from the mirror, and its wrapper
 │   ├── terraform.py                  # Terraform init/plan/apply/destroy
-│   ├── dns.py                        # Wildcard DNS API call
+│   ├── dns.py                        # Takes the bootstrap out of api/api-int; names the ingress records
 │   ├── csr.py                        # CSR approval loop
 │   ├── argocd.py                     # ArgoCD hub cluster registration
 │   └── utils.py                      # Logging, run_cmd, validate_prerequisites
 ├── templates/
 │   ├── install-config.yaml.j2        # OpenShift install config
+│   ├── cilium-values.yaml.j2         # Cilium's Helm values
 │   ├── terraform.tfvars.j2           # Terraform input variables
-│   └── v4-internal-subnet.yaml.j2   # OVN v4InternalSubnet manifest
+│   ├── ovn-mtu-configuration.yaml.j2 # OVN-Kubernetes: the pods' MTU and v4InternalSubnet
+│   ├── chrony.conf.j2                # /etc/chrony.conf of masters and workers
+│   └── argocd-serviceaccount.yaml    # argocd-manager: ServiceAccount, token, cluster-admin binding
 └── vsphere/                          # Terraform root module
     ├── main.tf                       # VMs, folder, resource pool, DNS modules
     ├── variables.tf
@@ -429,18 +468,18 @@ Packaging as a container image bundles Python, all binaries, and Terraform provi
 
 ### Prebuilt image (CI)
 
-Every push to `main` builds and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` (`.github/workflows/image.yml`, linux/amd64), with one `openshift-install-<major.minor>` per release in the workflow's `OCP_VERSIONS`. Mirror that image instead of building one; the job summary of each run lists its tags and digest. Every release in `OCP_VERSIONS` must also be in the air-gapped mirror: `openshift-install` installs the release it was built from.
+Every push to `main` builds and pushes `ghcr.io/team-redbull/bootstrap-installer:<short sha>` and `:latest` (`.github/workflows/image.yml`, linux/amd64). Mirror that image instead of building one; the job summary of each run lists its tags and digest. It holds no `openshift-install`: a run takes the one of the release it installs from your mirror, so a new OpenShift release needs no new image.
 
 To build by hand instead, follow the steps below.
 
 ### 1. Prepare OCP binaries (internet-connected machine)
 
-The `openshift-install` and `oc` binaries are not committed to this repo. `scripts/fetch_binaries.sh 4.20.51` downloads them from mirror.openshift.com (checked against its sha256sum.txt), along with the terraform zip the Dockerfile copies. Or download them from your mirror registry and place them in `bin/` at the repo root before building:
+The `oc` and `helm` binaries are not committed to this repo. `scripts/fetch_binaries.sh 5.0.6` downloads them, each checked against its sha256, along with the terraform zip the Dockerfile copies. Or download them from your mirror registry and place them in `bin/` at the repo root before building:
 
 ```
 bin/
-  openshift-install-4.20    ← from your mirror (linux/amd64)
   oc                        ← from OCP client tarball (linux/amd64)
+  helm                      ← from get.helm.sh (linux/amd64)
 ```
 
 ### 2. Build the image

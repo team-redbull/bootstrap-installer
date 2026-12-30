@@ -1,18 +1,23 @@
 import argparse
 import logging
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import yaml
 
 from .argocd import register_cluster_in_argocd
+from .cni import CILIUM, CniError, check_cni, inject_cilium, inject_ovn, network_type
 from .constants import DEFAULT_WORK_DIR, CLUSTERS_DIR, TERRAFORM_DIR
 from .csr import approve_csrs
-from .dns import create_wildcard_dns_via_api
-from .installer import create_ignition_configs, create_manifests, inject_v4_internal_subnet
+from .dns import drop_bootstrap_records, ingress_records
+from .installer import create_ignition_configs, create_manifests, fetch_installer
+from .manifests import inject_argocd_serviceaccount, inject_chrony_configs
 from .network import allocate_vlan, calculate_ips
+from .port_group import PortGroupError, find_port_group
+from .release import Release, choose_release, select_vm_template, unmirrored_repos
 from .renderer import build_template_context, render_templates
 from .site import load_site_profile
 from .terraform import run_terraform, run_terraform_destroy
@@ -31,6 +36,10 @@ class ClusterCtx:
     ignition_dir: Path
     tfstate_path: Path
     logger: logging.Logger
+    cluster_cfg: Dict[str, Any] = field(default_factory=dict)
+    site_mirrors: List[Dict[str, str]] = field(default_factory=list)
+    release: Release | None = None
+    install_bin: str = ""
     segment: str = ""
     vlan_id: str = "0"
     ip_info: Dict = field(default_factory=dict)
@@ -40,6 +49,15 @@ class ClusterCtx:
     @property
     def kubeconfig(self) -> Path:
         return self.cluster_dir / "auth" / "kubeconfig"
+
+    @property
+    def cluster_domain(self) -> str:
+        return f"{self.name}.{self.profile['base_domain']}"
+
+    @property
+    def installer_dir(self) -> Path:
+        """Where the openshift-install taken from the mirror is, until the ignition configs exist."""
+        return self.cluster_dir / ".installer"
 
     @property
     def terraform_bin(self) -> str:
@@ -59,11 +77,11 @@ class ClusterCtx:
 # ---------------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Bootstrap OpenShift 4.20 UPI on vSphere (disconnected)")
+    p = argparse.ArgumentParser(description="Bootstrap OpenShift UPI on vSphere (disconnected)")
     p.add_argument("--config", required=True, help="Cluster YAML (config/clusters/<name>.yaml)")
     p.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR), help=f"Output directory (default: {DEFAULT_WORK_DIR})")
     p.add_argument("--destroy", action="store_true", help="Destroy the cluster (terraform destroy)")
-    p.add_argument("--skip-dns", action="store_true", help="Skip wildcard DNS creation")
+    p.add_argument("--skip-dns", action="store_true", help="No effect: this tool no longer creates *.apps")
     p.add_argument("--skip-terraform", action="store_true", help="Skip terraform (generate configs only)")
     p.add_argument("--skip-csr", action="store_true", help="Skip CSR approval loop")
     p.add_argument("--skip-ignition", action="store_true", help="Skip openshift-install (use existing ignition)")
@@ -110,7 +128,12 @@ def _build_context(args) -> ClusterCtx:
     logger = setup_logging(name, cluster_dir)
 
     profile = load_site_profile(site)
+    site_mirrors = profile.get("image_mirrors") or []
     profile.update({k: v for k, v in cluster_cfg.items() if k not in ("cluster_name", "site")})
+    try:
+        network_type(profile)
+    except CniError as e:
+        _die(str(e))
     logger.info(f"=== Bootstrap: {name} | site: {site} | dir: {cluster_dir} ===")
 
     return ClusterCtx(
@@ -120,6 +143,8 @@ def _build_context(args) -> ClusterCtx:
         ignition_dir=cluster_dir / "ignition",
         tfstate_path=cluster_dir / "terraform.tfstate",
         logger=logger,
+        cluster_cfg=cluster_cfg,
+        site_mirrors=site_mirrors,
         segment=cluster_cfg.get("segment") or "",
         vlan_id=str(cluster_cfg.get("vlan_id", "0")),
     )
@@ -137,6 +162,53 @@ def _run_destroy(ctx: ClusterCtx) -> None:
     run_terraform_destroy(terraform_bin=ctx.terraform_bin, terraform_dir=ctx.terraform_dir,
                           tfvars_path=tfvars, tfstate_path=ctx.tfstate_path,
                           plugin_dir=ctx.plugin_dir, logger=ctx.logger)
+
+
+def _run_release(ctx: ClusterCtx) -> None:
+    """Which release this run installs, and whether the config can install it."""
+    try:
+        ctx.release = choose_release(ctx.profile)
+        select_vm_template(ctx.profile, ctx.cluster_cfg, ctx.release.minor)
+        check_cni(ctx.profile, ctx.release)
+    except RuntimeError as e:  # ReleaseError, CniError, or a binary that does not run
+        ctx.logger.error(str(e))
+        sys.exit(1)
+    unmirrored = unmirrored_repos(ctx.release, ctx.profile.get("image_mirrors") or [])
+    if unmirrored:
+        ctx.logger.error(f"image_mirrors has no entry for {', '.join(unmirrored)}: OpenShift "
+                         f"{ctx.release.version} pulls its images from there")
+        sys.exit(1)
+    ctx.logger.info(f"OpenShift {ctx.release.version} | CNI: {network_type(ctx.profile)} | "
+                    f"VM template: {ctx.profile.get('vm_template')}")
+
+
+def _run_installer(ctx: ClusterCtx, args) -> None:
+    """openshift-install: the configured one, or the release's own, from the site's mirror.
+
+    Never from the cluster's own image_mirrors: this run executes the binary next to the
+    vCenter password, and a cluster config may come from a request (create-upi-cluster).
+    """
+    if args.skip_ignition:
+        return
+    ctx.install_bin = ctx.profile.get("openshift_install_bin") or ""
+    if ctx.install_bin:
+        return
+    try:
+        ctx.install_bin = fetch_installer(
+            ctx.release, ctx.site_mirrors, ctx.installer_dir, ctx.logger)
+    except RuntimeError as e:
+        ctx.logger.error(str(e))
+        sys.exit(1)
+
+
+def _run_port_group(ctx: ClusterCtx) -> None:
+    if not ctx.profile.get("vm_network"):
+        return  # build_template_context says so
+    try:
+        ctx.profile["vm_network"] = find_port_group(ctx.profile, ctx.logger)
+    except PortGroupError as e:
+        ctx.logger.error(str(e))
+        sys.exit(1)
 
 
 def _run_network(ctx: ClusterCtx) -> None:
@@ -162,32 +234,35 @@ def _run_ignition(ctx: ClusterCtx, args) -> None:
     if args.skip_ignition:
         ctx.logger.info("Skipping ignition (--skip-ignition)")
         return
-    install_bin = ctx.profile.get("openshift_install_bin", "openshift-install-4.20")
-    create_manifests(install_bin, ctx.install_dir, ctx.logger)
-    inject_v4_internal_subnet(ctx.template_outputs["v4-internal-subnet"], ctx.install_dir, ctx.logger)
-    create_ignition_configs(install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
+    create_manifests(ctx.install_bin, ctx.install_dir, ctx.logger)
+    if network_type(ctx.profile) == CILIUM:
+        inject_cilium(ctx.template_outputs["cni"], ctx.profile, ctx.release, ctx.install_dir, ctx.logger)
+    else:
+        inject_ovn(ctx.template_outputs["cni"], ctx.install_dir, ctx.logger)
+    if "chrony" in ctx.template_outputs:
+        inject_chrony_configs(ctx.template_outputs["chrony"], ctx.install_dir, ctx.logger)
+    else:
+        ctx.logger.warning("No ntp_servers in the site profile: the nodes keep RHCOS's time servers, which are on "
+                           "the internet. In a disconnected site their clocks drift apart, and etcd and "
+                           "certificates break")
+    inject_argocd_serviceaccount(ctx.install_dir, ctx.logger)
+    create_ignition_configs(ctx.install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
+    shutil.rmtree(ctx.installer_dir, ignore_errors=True)  # 750 MB nothing needs any more
 
 
-def _run_dns(ctx: ClusterCtx, args) -> None:
-    if args.skip_dns:
-        ctx.logger.info("Skipping DNS (--skip-dns)")
-        return
-    url = ctx.profile.get("wildcard_dns_api_url")
-    if not url:
-        ctx.logger.error("wildcard_dns_api_url not set — configure it in the site or cluster config")
-        sys.exit(1)
-    try:
-        create_wildcard_dns_via_api(ctx.name, url, ctx.logger)
-    except RuntimeError as e:
-        ctx.logger.error(str(e))
-        ctx.logger.error("Retry later with --skip-ignition --skip-terraform")
+def _log_ingress_records(ctx: ClusterCtx) -> None:
+    ctx.logger.info("This tool does not make the ingress DNS records, and the cluster does not become Available "
+                    "without them (create-upi-cluster makes them; without it, make them now):\n"
+                    + ingress_records(ctx.cluster_domain, ctx.ip_info["infra_ips"]))
 
 
 def _run_csr(ctx: ClusterCtx, args) -> None:
     if args.skip_csr:
-        ctx.logger.info("Skipping CSR approval (--skip-csr)")
+        ctx.logger.info("Skipping CSR approval (--skip-csr): api and api-int keep the bootstrap's address")
         return
     approve_csrs(ctx.kubeconfig, ctx.logger, timeout_minutes=args.csr_timeout)
+    drop_bootstrap_records(ctx.cluster_domain, ctx.ip_info["bootstrap_ip"], ctx.kubeconfig, ctx.logger,
+                           update_server=ctx.profile.get("dns_update_server") or "")
 
 
 def _run_argocd(ctx: ClusterCtx, args) -> None:
@@ -246,10 +321,13 @@ def main() -> None:
         _run_destroy(ctx)
         return
 
+    _run_release(ctx)
     validate_inputs(ctx.profile, ctx.logger)
+    _run_port_group(ctx)
+    _run_installer(ctx, args)
     _run_network(ctx)
     _run_templates(ctx)
     _run_ignition(ctx, args)
-    _run_dns(ctx, args)
+    _log_ingress_records(ctx)
     _run_terraform(ctx, args)
     _save_context(ctx)
