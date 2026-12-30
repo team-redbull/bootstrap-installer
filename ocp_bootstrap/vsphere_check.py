@@ -13,7 +13,7 @@ REST_TIMEOUT = 15
 VerifyArg = Union[bool, str]
 
 
-def _verify(profile: Dict[str, Any], logger: logging.Logger) -> VerifyArg:
+def tls_verify(profile: Dict[str, Any], logger: logging.Logger) -> VerifyArg:
     if profile.get("vsphere_insecure_skip_verify"):
         logger.warning("vsphere_insecure_skip_verify=true — skipping vCenter TLS verification")
         return False
@@ -28,7 +28,7 @@ class VSphereTagCheckError(Exception):
     pass
 
 
-def _login(server: str, user: str, password: str, verify: VerifyArg) -> str:
+def login(server: str, user: str, password: str, verify: VerifyArg) -> str:
     resp = requests.post(
         f"https://{server}/rest/com/vmware/cis/session",
         auth=(user, password),
@@ -39,7 +39,7 @@ def _login(server: str, user: str, password: str, verify: VerifyArg) -> str:
     return resp.json()["value"]
 
 
-def _get(server: str, session_id: str, path: str, verify: VerifyArg) -> Any:
+def get(server: str, session_id: str, path: str, verify: VerifyArg) -> Any:
     resp = requests.get(
         f"https://{server}{path}",
         headers={"vmware-api-session-id": session_id},
@@ -59,6 +59,13 @@ def _post_action(server: str, session_id: str, path: str, action: str, verify: V
     )
     resp.raise_for_status()
     return resp.json()["value"]
+
+
+def datacenter_id(server: str, session_id: str, name: str, verify: VerifyArg) -> str:
+    found = get(server, session_id, f"/rest/vcenter/datacenter?filter.names={name}", verify)
+    if not found:
+        raise VSphereTagCheckError(f"Datacenter '{name}' not found")
+    return found[0]["datacenter"]
 
 
 def check_required_tag(profile: Dict[str, Any], logger: logging.Logger) -> None:
@@ -82,20 +89,17 @@ def check_required_tag(profile: Dict[str, Any], logger: logging.Logger) -> None:
     datacenter_name = profile["datacenter"]
 
     logger.info(f"=== Checking vSphere tag guard ({tag_category}/{tag_name}) ===")
-    verify = _verify(profile, logger)
+    verify = tls_verify(profile, logger)
     try:
-        session_id = _login(server, user, password, verify)
+        session_id = login(server, user, password, verify)
     except requests.exceptions.SSLError as e:
         raise VSphereTagCheckError(
             f"The certificate of vCenter {server} is not trusted: put its CA in {TRUST_BUNDLE_FILE.name}, or set "
             f"vsphere_insecure_skip_verify: true in the site profile. {e}") from e
 
-    datacenters = _get(server, session_id, f"/rest/vcenter/datacenter?filter.names={datacenter_name}", verify)
-    if not datacenters:
-        raise VSphereTagCheckError(f"Datacenter '{datacenter_name}' not found")
-    dc_id = datacenters[0]["datacenter"]
+    dc_id = datacenter_id(server, session_id, datacenter_name, verify)
 
-    clusters = _get(
+    clusters = get(
         server, session_id,
         f"/rest/vcenter/cluster?filter.names={cluster_name}&filter.datacenters={dc_id}",
         verify,
@@ -105,8 +109,8 @@ def check_required_tag(profile: Dict[str, Any], logger: logging.Logger) -> None:
     cluster_id = clusters[0]["cluster"]
 
     category_id = None
-    for cid in _get(server, session_id, "/rest/com/vmware/cis/tagging/category", verify):
-        detail = _get(server, session_id, f"/rest/com/vmware/cis/tagging/category/id:{cid}", verify)
+    for cid in get(server, session_id, "/rest/com/vmware/cis/tagging/category", verify):
+        detail = get(server, session_id, f"/rest/com/vmware/cis/tagging/category/id:{cid}", verify)
         if detail["name"] == tag_category:
             category_id = cid
             break
@@ -114,8 +118,8 @@ def check_required_tag(profile: Dict[str, Any], logger: logging.Logger) -> None:
         raise VSphereTagCheckError(f"Tag category '{tag_category}' not found")
 
     tag_id = None
-    for tid in _get(server, session_id, "/rest/com/vmware/cis/tagging/tag", verify):
-        detail = _get(server, session_id, f"/rest/com/vmware/cis/tagging/tag/id:{tid}", verify)
+    for tid in get(server, session_id, "/rest/com/vmware/cis/tagging/tag", verify):
+        detail = get(server, session_id, f"/rest/com/vmware/cis/tagging/tag/id:{tid}", verify)
         if detail["name"] == tag_name and detail["category_id"] == category_id:
             tag_id = tid
             break

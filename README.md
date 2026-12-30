@@ -219,7 +219,8 @@ site: site-a
 segment: 10.0.5.0/24
 vlan_id: 105
 
-# vSphere port group for this cluster's VMs
+# vSphere port group for this cluster's VMs: its name, or the end of it. An ACI port group
+# "tenant|app|EPG105" is found by "EPG105"
 vm_network: VLAN105-OCP
 
 # Optional: version and network plugin (docs/VERSIONS_AND_CNI.md)

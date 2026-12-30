@@ -16,6 +16,7 @@ from .dns import drop_bootstrap_records, ingress_records
 from .installer import create_ignition_configs, create_manifests, fetch_installer
 from .manifests import inject_argocd_serviceaccount, inject_chrony_configs
 from .network import allocate_vlan, calculate_ips
+from .port_group import PortGroupError, find_port_group
 from .release import Release, choose_release, select_vm_template, unmirrored_repos
 from .renderer import build_template_context, render_templates
 from .site import load_site_profile
@@ -200,6 +201,16 @@ def _run_installer(ctx: ClusterCtx, args) -> None:
         sys.exit(1)
 
 
+def _run_port_group(ctx: ClusterCtx) -> None:
+    if not ctx.profile.get("vm_network"):
+        return  # build_template_context says so
+    try:
+        ctx.profile["vm_network"] = find_port_group(ctx.profile, ctx.logger)
+    except PortGroupError as e:
+        ctx.logger.error(str(e))
+        sys.exit(1)
+
+
 def _run_network(ctx: ClusterCtx) -> None:
     if not ctx.segment:
         ctx.segment, ctx.vlan_id = allocate_vlan(
@@ -312,6 +323,7 @@ def main() -> None:
 
     _run_release(ctx)
     validate_inputs(ctx.profile, ctx.logger)
+    _run_port_group(ctx)
     _run_installer(ctx, args)
     _run_network(ctx)
     _run_templates(ctx)

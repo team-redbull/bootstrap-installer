@@ -71,7 +71,8 @@ When present, it's also used to verify TLS on the vSphere tag-guard REST
 check (`ocp_bootstrap/vsphere_check.py`), and then it alone: it must hold
 vCenter's CA too. Without it, the check verifies against the system trust store.
 
-**A site that uses the tag guard with a self-signed vCenter must do one of two things:**
+**With a self-signed vCenter, a site that uses the tag guard, or gives only the end of a
+[port group's name](#the-port-group), must do one of two things:**
 put that vCenter's CA in this file, or set `vsphere_insecure_skip_verify: true` in the
 site profile. The guard never falls back to unverified TLS silently.
 
@@ -119,6 +120,17 @@ Name the server in the site profile, and the records go there wherever the conta
 ```yaml
 dns_update_server: 10.100.0.10     # one name or address: a server that takes dynamic updates
 ```
+
+## The port group
+
+`vm_network` is the port group's name, or **the end of it**: Cisco ACI names a port group by its path,
+`tenant|application|EPG`, and the EPG alone is enough. The run asks vCenter for the distributed port groups
+of the datacenter and takes the one with that name, else the one whose path ends in it. It logs the name it
+took. None, or more than one, stops the run before it creates anything, with the names it found.
+
+If vCenter cannot be asked (a certificate that is not trusted, more than 1000 port groups in the
+datacenter), the run warns, and terraform looks for exactly the name given. A self-signed vCenter needs its
+CA in `additional-trust-bundle.pem`, or `vsphere_insecure_skip_verify: true`.
 
 ## vSphere tag guard
 

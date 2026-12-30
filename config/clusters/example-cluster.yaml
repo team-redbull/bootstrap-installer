@@ -6,7 +6,7 @@ site: site-a
 
 # Network
 segment: 10.0.5.0/24   # CIDR for this cluster; omit to auto-allocate via VLAN Manager
-vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs
+vm_network: VLAN105-OCP # vSphere port group (EPG) for this cluster's VMs; the end of its name is enough
 
 # Optional: OpenShift version (in quotes; "5.0", or exactly "5.0.7") and network plugin
 # openshift_version: "5.0"         # default "4.20"
