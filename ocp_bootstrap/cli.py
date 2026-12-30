@@ -14,6 +14,7 @@ from .constants import DEFAULT_WORK_DIR, CLUSTERS_DIR, TERRAFORM_DIR
 from .csr import approve_csrs
 from .dns import drop_bootstrap_records, ingress_records
 from .installer import create_ignition_configs, create_manifests, fetch_installer
+from .manifests import inject_argocd_serviceaccount, inject_chrony_configs
 from .network import allocate_vlan, calculate_ips
 from .release import Release, choose_release, select_vm_template, unmirrored_repos
 from .renderer import build_template_context, render_templates
@@ -227,6 +228,13 @@ def _run_ignition(ctx: ClusterCtx, args) -> None:
         inject_cilium(ctx.template_outputs["cni"], ctx.profile, ctx.release, ctx.install_dir, ctx.logger)
     else:
         inject_ovn(ctx.template_outputs["cni"], ctx.install_dir, ctx.logger)
+    if "chrony" in ctx.template_outputs:
+        inject_chrony_configs(ctx.template_outputs["chrony"], ctx.install_dir, ctx.logger)
+    else:
+        ctx.logger.warning("No ntp_servers in the site profile: the nodes keep RHCOS's time servers, which are on "
+                           "the internet. In a disconnected site their clocks drift apart, and etcd and "
+                           "certificates break")
+    inject_argocd_serviceaccount(ctx.install_dir, ctx.logger)
     create_ignition_configs(ctx.install_bin, ctx.install_dir, ctx.ignition_dir, ctx.logger)
     shutil.rmtree(ctx.installer_dir, ignore_errors=True)  # 750 MB nothing needs any more
 

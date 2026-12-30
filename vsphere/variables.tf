@@ -81,6 +81,12 @@ variable "machine_cidr" {
   description = "Machine network CIDR (e.g. 10.0.5.0/24)."
 }
 
+variable "node_mtu" {
+  type        = number
+  default     = 9000
+  description = "MTU of every VM's network card; the port group's switch and the physical ports must carry it."
+}
+
 variable "gateway_ip" {
   type        = string
   description = "Gateway IP address for the cluster network."

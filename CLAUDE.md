@@ -52,7 +52,7 @@ The image workflow then runs `tests/in_image.py` inside the built image, with in
 0. **`_run_release`** — the release `openshift_version` names (a configured `openshift_install_bin` says its own), picks the RHCOS template, refuses a config that cannot install it (mirrors, Cilium's registry). Then **`_run_installer`** takes that release's `openshift-install` from the mirror, before anything is allocated
 1. **`_run_network`** — allocates a VLAN via HTTP API (if `segment` not set) and calculates all IPs from offsets
 2. **`_run_templates`** — renders Jinja2 templates into the cluster output dir
-3. **`_run_ignition`** — calls `openshift-install` to generate manifests, injects the network plugin's (OVN: the `v4InternalSubnet` CR; Cilium: the rendered chart), then generates ignition configs
+3. **`_run_ignition`** — calls `openshift-install` to generate manifests, injects the network plugin's (OVN: its MTU and `v4InternalSubnet`; Cilium: the rendered chart) and every cluster's own (`manifests.py`: `inject_chrony_configs`, Argo CD's ServiceAccount), then generates ignition configs
 4. **`_log_ingress_records`** — prints the ingress records (`avi`, `ingress`, `*.apps`) that must exist and are made outside this tool
 5. **`_run_terraform`** — runs `terraform init/apply` to provision VMs; then calls `_run_csr` (which ends with taking the bootstrap's address out of `api`/`api-int`) and `_run_argocd`
 
@@ -79,6 +79,7 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 | `site.py` | Three-layer config merge + `_env` key resolution |
 | `release.py` | OpenShift version → exact release, RHCOS template, image source and mirror |
 | `cni.py` | Network plugin manifests: OVN's join subnet, or Cilium rendered with `helm template` |
+| `manifests.py` | What every cluster gets besides the release's manifests: a chrony MachineConfig per role (into `openshift/`), Argo CD's `argocd-manager` account (into `manifests/`, one object per file, in order) |
 | `installer.py` | `openshift-install`: taken from the mirror (`fetch_installer`), then manifests and ignition |
 | `terraform.py` | `terraform init/plan/apply/destroy` with per-cluster state |
 | `dns.py` | Removes the bootstrap's address from `api`/`api-int` with `nsupdate`; names the ingress records |

@@ -91,12 +91,22 @@ Neither Red Hat nor Isovalent supports this combination.
 
   ```yaml
   cilium_values:
-    MTU: 8950
+    debug: {enabled: true}
   ```
 
 - **After the install**, Cilium is not managed by any operator. The values it was installed
   with are in `clusters/<name>/cilium-values.yaml`: render the same chart with them for a
   change or an upgrade. Hubble's certificates are valid for two years and renewed by such a render.
+
+## MTU and clocks
+
+- **`node_mtu`** (9000 by default) is the MTU of the VMs' network cards. OVN-Kubernetes gives the
+  pods 100 less, 8900; Cilium works out its own. The distributed switch and the physical ports
+  must carry it, or nodes with it cannot talk to each other: a site without jumbo frames sets
+  `node_mtu: 1500`. A cluster's MTU is chosen here: changing it later is a migration.
+- **`ntp_servers`**, a list per site, becomes `/etc/chrony.conf` on masters and workers, through one
+  MachineConfig each (`99-master-chrony`, `99-worker-chrony`), from the first boot. Without it the
+  nodes keep RHCOS's time servers, which are on the internet; the run only warns.
 
 ## What is tested
 

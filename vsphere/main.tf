@@ -102,6 +102,7 @@ module "bootstrap" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = 2
   memory = 8192
@@ -128,6 +129,7 @@ module "control_plane_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.control_plane_num_cpus
   memory = var.control_plane_memory
@@ -155,6 +157,7 @@ module "compute_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.compute_num_cpus
   memory = var.compute_memory
@@ -181,6 +184,7 @@ module "infra_vm" {
   base_domain = var.base_domain
   machine_cidr = var.machine_cidr
   gateway = var.gateway_ip
+  mtu = var.node_mtu
 
   num_cpus = var.infra_num_cpus
   memory = var.infra_memory

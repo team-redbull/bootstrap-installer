@@ -25,6 +25,7 @@ cluster_domain = "{{ cluster_name }}.{{ base_domain }}"
 # Network
 machine_cidr = "{{ machine_network_cidr }}"
 gateway_ip   = "{{ gateway }}"
+node_mtu     = {{ node_mtu }}
 
 # Bootstrap
 bootstrap_ignition_path = "{{ ignition_dir }}/bootstrap.ign"

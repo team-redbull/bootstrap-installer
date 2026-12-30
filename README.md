@@ -294,9 +294,11 @@ When `argocd_hub_api_url` is set in the cluster config, the bootstrap tool autom
 
 **How it works:**
 
-1. Creates an `argocd-manager` ServiceAccount in `kube-system` on the spoke cluster
-2. Creates a static (non-expiring) SA token Secret tied to that ServiceAccount
-3. Binds `argocd-manager` to the `cluster-admin` ClusterRole
+1. Every install creates the `argocd-manager` ServiceAccount in `kube-system`, with a non-expiring
+   token Secret and `cluster-admin` (`templates/argocd-serviceaccount.yaml`), also when this step is off.
+   To add the cluster to a hub by hand: `oc -n kube-system get secret argocd-manager-token`
+2. This step applies the same file again, for a cluster installed before that
+3. Waits for the token
 4. Applies an ArgoCD cluster Secret to the hub cluster's ArgoCD namespace
 
 The cluster Secret uses the `argocd.argoproj.io/secret-type: cluster` label — ArgoCD watches for these and automatically adds the cluster to its inventory (no project name needed; projects are separate from cluster registration).
@@ -376,6 +378,7 @@ bootstrap-installer/
 │   ├── site.py                       # Three-layer config merge
 │   ├── release.py                    # OpenShift version: release, RHCOS template, mirrors
 │   ├── cni.py                        # Network plugin: OVN-Kubernetes or Cilium manifests
+│   ├── manifests.py                  # Every cluster's: chrony MachineConfigs, Argo CD's ServiceAccount
 │   ├── installer.py                  # openshift-install: from the mirror, and its wrapper
 │   ├── terraform.py                  # Terraform init/plan/apply/destroy
 │   ├── dns.py                        # Takes the bootstrap out of api/api-int; names the ingress records
@@ -386,7 +389,9 @@ bootstrap-installer/
 │   ├── install-config.yaml.j2        # OpenShift install config
 │   ├── cilium-values.yaml.j2         # Cilium's Helm values
 │   ├── terraform.tfvars.j2           # Terraform input variables
-│   └── v4-internal-subnet.yaml.j2   # OVN v4InternalSubnet manifest
+│   ├── ovn-mtu-configuration.yaml.j2 # OVN-Kubernetes: the pods' MTU and v4InternalSubnet
+│   ├── chrony.conf.j2                # /etc/chrony.conf of masters and workers
+│   └── argocd-serviceaccount.yaml    # argocd-manager: ServiceAccount, token, cluster-admin binding
 └── vsphere/                          # Terraform root module
     ├── main.tf                       # VMs, folder, resource pool, DNS modules
     ├── variables.tf

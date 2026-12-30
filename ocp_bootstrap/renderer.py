@@ -52,6 +52,7 @@ def build_template_context(
         "additional_trust_bundle": additional_trust_bundle,
         "vcenter_password": profile.get("vcenter_password", ""),
         "network_type": network_type(profile),
+        "node_mtu": profile.get("node_mtu", 9000),
         # Networking defaults — override in site profile if needed
         "cluster_network_cidr": profile.get("cluster_network_cidr", "10.132.0.0/14"),
         "cluster_network_host_prefix": profile.get("cluster_network_host_prefix", 23),
@@ -90,10 +91,16 @@ def render_templates(
     logger.info(f"Rendered terraform.tfvars -> {out_path}")
 
     # The network plugin's input (injected after create manifests)
-    name = "cilium-values.yaml" if ctx["network_type"] == CILIUM else "v4-internal-subnet.yaml"
+    name = "cilium-values.yaml" if ctx["network_type"] == CILIUM else "ovn-mtu-configuration.yaml"
     out_path = cluster_dir / name
     out_path.write_text(env.get_template(f"{name}.j2").render(ctx))
     outputs["cni"] = out_path
     logger.info(f"Rendered {name} -> {out_path}")
+
+    if ctx.get("ntp_servers"):
+        out_path = cluster_dir / "chrony.conf"
+        out_path.write_text(env.get_template("chrony.conf.j2").render(ctx))
+        outputs["chrony"] = out_path
+        logger.info(f"Rendered chrony.conf -> {out_path}")
 
     return outputs

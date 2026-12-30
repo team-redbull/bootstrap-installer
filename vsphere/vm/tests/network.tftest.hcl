@@ -20,6 +20,7 @@ variables {
   gateway                = "10.0.5.254"
   memory                 = 8192
   num_cpus               = 4
+  mtu                    = 9000
   dns_addresses          = ["10.0.0.10", "10.0.0.11"]
 }
 
@@ -41,6 +42,9 @@ run "one_networkmanager_keyfile_and_no_ifcfg" {
       type=ethernet
       interface-name=ens192
       autoconnect=true
+
+      [ethernet]
+      mtu=9000
 
       [ipv4]
       method=manual

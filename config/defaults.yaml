@@ -55,6 +55,15 @@ cluster_network_cidr: 10.132.0.0/14
 cluster_network_host_prefix: 23
 service_network_cidr: 172.31.0.0/16
 
+# --- Node network cards and clocks -------------------------------------------
+# MTU of the VMs' network cards. The pods get what is left: with OVN-Kubernetes 100 less, 8900.
+# The distributed switch, the physical ports and bare-metal servers added later must carry it:
+# a site whose network does not have jumbo frames sets 1500.
+node_mtu: 9000
+# Time servers of the masters and workers (/etc/chrony.conf, each with iburst). Set them per
+# site: without any, the nodes keep RHCOS's own, which are on the internet.
+ntp_servers: []
+
 # --- Mirror registry ---------------------------------------------------------
 # One entry per source registry. Override per site/cluster if mirrors differ.
 image_mirrors:

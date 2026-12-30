@@ -26,7 +26,7 @@ SITE = {
     "vsphere_cluster": "c", "vsphere_datastore_cluster": "d", "vsphere_dvs_name": "s", "vsphere_folder": "/f",
     "base_domain": "example.test", "dns_servers": ["10.0.0.10", "10.0.0.11"],
     "vsphere_required_tag_category": "", "vsphere_required_tag_name": "",
-    "cilium_image_registry": MIRROR,
+    "cilium_image_registry": MIRROR, "ntp_servers": ["ntp1.example.test", "ntp2.example.test"],
     "image_mirrors": [{"source": f"{RELEASE_DEV}/{repo}", "mirror": f"{MIRROR}/ocp"}
                       for repo in ("ocp-release", "ocp-v4.0-art-dev", "ocp-v5.0-art-dev")],
 }
@@ -77,14 +77,24 @@ def check_install(minor: str, cni: str, work: Path) -> str:
         assert settings["cluster-pool-ipv4-cidr"] == "10.132.0.0/14"  # install-config's clusterNetwork
         assert settings["kube-proxy-replacement"] == "true"
         assert settings["tunnel-port"] == "8223"
+        assert settings["mtu"] == "9000"
         agent = next(o for o in cilium if (o["kind"], o["metadata"]["name"]) == ("DaemonSet", "cilium"))
         env = {e["name"]: e.get("value") for e in agent["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env["KUBERNETES_SERVICE_HOST"] == f"api-int.{name}.example.test"
         log = (out / f"{name}-bootstrap.log").read_text()
         assert "PRIVATE KEY" not in log and not re.search(r"tls\.key: \S", log)
     else:
-        assert operator["defaultNetwork"]["ovnKubernetesConfig"]["v4InternalSubnet"] == "100.65.0.0/16"
+        assert operator["defaultNetwork"]["ovnKubernetesConfig"] == {"mtu": 8900, "v4InternalSubnet": "100.65.0.0/16"}
         assert cilium == []
+
+    # The clocks: in the folder the bootstrap renders the first MachineConfigs from.
+    assert "openshift/* /etc/mcc/bootstrap" in files["/usr/local/bin/bootkube.sh"]
+    for role in ("master", "worker"):
+        chrony = yaml.safe_load(files[f"/opt/openshift/openshift/99-{role}-chrony.yaml"])
+        source = chrony["spec"]["config"]["storage"]["files"][0]["contents"]["source"]
+        assert b"server ntp2.example.test iburst\n" in base64.b64decode(source.partition("base64,")[2])
+    argocd = [yaml.safe_load(text)["kind"] for file, text in sorted(manifests.items()) if "cluster-argocd-" in file]
+    assert argocd == ["ServiceAccount", "Secret", "ClusterRoleBinding"]
 
     # The bootstrap node can pull the release: its own repository is mirrored.
     release_image = re.search(rf"{RELEASE_DEV}/ocp-release@sha256:[0-9a-f]{{64}}", "\n".join(files.values()))

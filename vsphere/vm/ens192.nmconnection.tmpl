@@ -4,6 +4,9 @@ type=ethernet
 interface-name=ens192
 autoconnect=true
 
+[ethernet]
+mtu=${mtu}
+
 [ipv4]
 method=manual
 address1=${ip_address}/${element(split("/", machine_cidr), 1)},${gateway}

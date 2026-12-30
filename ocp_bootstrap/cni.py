@@ -1,11 +1,10 @@
 """The cluster's network plugin: OVN-Kubernetes (OpenShift's own) or open-source Cilium.
 
-OVN-Kubernetes is part of the release; one manifest moves its join subnet. Cilium is not:
+OVN-Kubernetes is part of the release; one manifest sets its MTU and moves its join subnet. Cilium is not:
 its Helm chart (cilium/) is rendered here into day-0 manifests, which the bootstrap node
 applies like the release's own. The nodes become Ready once its agents run.
 """
 import logging
-import re
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List
@@ -13,6 +12,7 @@ from typing import Any, Dict, List
 import yaml
 
 from .constants import CILIUM_CHART
+from .manifests import split_objects
 from .release import KUBERNETES, Release
 from .utils import run_cmd
 
@@ -81,10 +81,10 @@ def check_cni(profile: Dict[str, Any], release: Release) -> None:
 
 
 def inject_ovn(manifest: Path, install_dir: Path, logger: logging.Logger) -> None:
-    """Add the v4InternalSubnet manifest to the installer's."""
+    """Add the MTU and v4InternalSubnet manifest to the installer's."""
     target = install_dir / "manifests" / _OPERATOR_CONFIG
     shutil.copy2(manifest, target)
-    logger.info(f"Injected v4InternalSubnet manifest -> {target}")
+    logger.info(f"Injected the OVN MTU and v4InternalSubnet manifest -> {target}")
 
 
 def inject_cilium(
@@ -104,7 +104,7 @@ def inject_cilium(
         extra.write_text(yaml.safe_dump(profile["cilium_values"], sort_keys=False))
         cmd += ["-f", str(extra)]
     # No logger: the output holds Hubble's private keys, and run_cmd logs what it captures.
-    objects = _split(run_cmd(cmd).stdout)
+    objects = split_objects(run_cmd(cmd).stdout)
 
     images = sorted({image for text in objects for image in _images(yaml.safe_load(text))})
     registry = profile["cilium_image_registry"] + "/"
@@ -117,12 +117,6 @@ def inject_cilium(
     logger.info(f"Injected {len(objects)} Cilium manifests -> {manifests}")
     for image in images:
         logger.info(f"  must be in the mirror: {image}")
-
-
-def _split(rendered: str) -> List[str]:
-    """`helm template` output as one text per object, without the empty documents."""
-    documents = re.split(r"^---.*\n", rendered, flags=re.MULTILINE)
-    return [text for text in documents if yaml.safe_load(text)]
 
 
 def _images(node: Any) -> List[str]:

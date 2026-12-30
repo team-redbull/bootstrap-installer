@@ -25,7 +25,7 @@ tunnelProtocol: vxlan
 # Not Cilium's default 8472: ESXi's vmxnet3 offloads break pod traffic on that port (Cilium's
 # docs, "Installation on Broadcom VMware ESXi / NSX"). Open UDP 8223 between all nodes.
 tunnelPort: 8223
-MTU: 1500                                # the LOWEST MTU of all node networks, later bare metal included
+MTU: {{ node_mtu }}                                # the nodes' own; Cilium takes the tunnel's part off for the pods
 
 # OpenShift's own NetworkPolicies (openshift-dns) reach the API through an ipBlock. The API
 # runs on the host network, and by default a CIDR rule in Cilium does not match node IPs:

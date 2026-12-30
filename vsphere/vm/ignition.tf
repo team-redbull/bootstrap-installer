@@ -30,6 +30,7 @@ data "ignition_file" "static_ip" {
       gateway        = var.gateway
       cluster_domain = var.cluster_domain
       base_domain    = var.base_domain
+      mtu            = var.mtu
     })
   }
 }
