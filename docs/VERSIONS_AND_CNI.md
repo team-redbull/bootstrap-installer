@@ -21,7 +21,8 @@ A config that sets none of these installs what it did before: 4.20 with OVN-Kube
 
 CI tests these releases. **Any other release of them, such as 4.22.30, installs with the same
 image:** mirror it, and name it exactly, `openshift_version: "4.22.30"`. The run logs the release
-it installs.
+it installs. **A disconnected site should always name it exactly:** `"4.22"` alone means the release
+in this table, not whichever 4.22 the mirror has, and a newer image may mean a newer one by it.
 
 ### Where openshift-install comes from
 
@@ -49,7 +50,14 @@ has it, and the run stops and says so.
 1. **Mirror that exact release**, with its signatures. From 4.21 on, nodes refuse release
    images whose sigstore signature is not in the mirror ("A signature was required"):
    `oc-mirror` v2 copies the signatures; with `oc adm release mirror` or `oc image mirror`,
-   copy the `sha256-<digest>.sig` tags too.
+   copy the `sha256-<digest>.sig` tags too. Mirror the release and its images **in one pass**:
+   a tag pushed again later can point at another build than the images beside it, and a
+   component is then missing. To check, both of these must answer:
+
+   ```bash
+   oc adm release info <mirror>/<path>:4.22.30-x86_64
+   oc image info "$(oc adm release info --image-for=installer <mirror>/<path>:4.22.30-x86_64 | sed 's#.*@#<mirror>/<path>@#')"
+   ```
 2. **`image_mirrors`** must cover the version's source in the table. `config/defaults.yaml`
    has all of them, but a site or cluster that sets its own `image_mirrors` replaces the
    whole list: add `ocp-v5.0-art-dev` there. A run without it stops before it creates anything.

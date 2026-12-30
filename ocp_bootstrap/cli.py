@@ -250,7 +250,8 @@ def _run_csr(ctx: ClusterCtx, args) -> None:
         ctx.logger.info("Skipping CSR approval (--skip-csr): api and api-int keep the bootstrap's address")
         return
     approve_csrs(ctx.kubeconfig, ctx.logger, timeout_minutes=args.csr_timeout)
-    drop_bootstrap_records(ctx.cluster_domain, ctx.ip_info["bootstrap_ip"], ctx.kubeconfig, ctx.logger)
+    drop_bootstrap_records(ctx.cluster_domain, ctx.ip_info["bootstrap_ip"], ctx.kubeconfig, ctx.logger,
+                           update_server=ctx.profile.get("dns_update_server") or "")
 
 
 def _run_argocd(ctx: ClusterCtx, args) -> None:

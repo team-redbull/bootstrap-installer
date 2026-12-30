@@ -12,24 +12,28 @@ module "mgmt_dns_a_records" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.mgmt_fqdns, local.mgmt_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "compute_dns_a_record" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.compute_fqdns, var.compute_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "infra_dns_a_record" {
   source = "./dns_a_record"
   hostnames_ip_addresses = zipmap(local.infra_fqdns, var.infra_ips)
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 module "api_dns_a_records" {
   source = "./api_a_record"
   ip_addresses = local.mgmt_ips
   cluster_domain = var.cluster_domain
+  update_server = var.dns_update_server
 }
 
 provider "vsphere" {

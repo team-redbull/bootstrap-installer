@@ -50,8 +50,9 @@ def fetch_installer(
                      f"--to={dest}", f"{RELEASE_REPO}@{digest}"], logger=logger, env=env)
     except RuntimeError as e:
         raise ReleaseError(
-            f"cannot take openshift-install from the mirror. Is OpenShift {release.version} mirrored as {tag}, "
-            f"and does {PULL_SECRET_FILE.name} have a login for that registry? {e}"
+            f"cannot take openshift-install from the mirror. Is OpenShift {release.version} mirrored as {tag}, with "
+            f"all of its images from the same pass, and does {PULL_SECRET_FILE.name} have a login for that registry? "
+            f"If the mirror has another {release.minor} release, name it exactly in openshift_version. {e}"
         ) from e
 
     binary = str(dest / "openshift-install")

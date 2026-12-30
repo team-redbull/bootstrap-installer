@@ -195,19 +195,17 @@ dns_servers:
 
 #### vSphere tag guard
 
-`defaults.yaml` sets a safety check that runs before Terraform touches any
-VM:
+Off by default. A site that marks the compute clusters this tool may use with a
+vSphere tag names it in its profile:
 
 ```yaml
-vsphere_required_tag_category: "is_nvm_Allowed"
-vsphere_required_tag_name: "yes"
+vsphere_required_tag_category: "automation"
+vsphere_required_tag_name: "allowed"
 ```
 
-If set, bootstrap aborts (before Terraform runs, via a vCenter REST API
+Bootstrap then aborts (before Terraform runs, via a vCenter REST API
 check) unless `vsphere_cluster` (the compute cluster named in the site
-profile, e.g. `Cluster-Prod-01` above) carries that tag — guards against
-provisioning onto a compute cluster that wasn't cleared for this automation.
-Leave both empty to skip the check.
+profile, e.g. `Cluster-Prod-01` above) carries that tag.
 
 ### 3. Cluster config — `config/clusters/<cluster>.yaml`
 

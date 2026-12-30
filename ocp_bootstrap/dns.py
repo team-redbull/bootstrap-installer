@@ -40,6 +40,7 @@ def drop_bootstrap_records(
     bootstrap_ip: str,
     kubeconfig: Path,
     logger: logging.Logger,
+    update_server: str = "",
 ) -> bool:
     """Take the bootstrap's address out of api and api-int, once the bootstrap is done.
 
@@ -47,7 +48,8 @@ def drop_bootstrap_records(
     in the log has the command that removes them.
     """
     logger.info(f"=== Removing the bootstrap ({bootstrap_ip}) from api and api-int ===")
-    update = "".join(f"update delete {name}.{cluster_domain} A {bootstrap_ip}\n" for name in ("api", "api-int")) + "send\n"
+    update = f"server {update_server}\n" if update_server else ""
+    update += "".join(f"update delete {name}.{cluster_domain} A {bootstrap_ip}\n" for name in ("api", "api-int")) + "send\n"
     problem = ""
     for attempt in range(_ATTEMPTS):
         if attempt:

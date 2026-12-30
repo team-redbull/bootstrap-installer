@@ -25,7 +25,6 @@ SITE = {
     "site_name": "ci", "vcenter": "vcenter.example.test", "vcenter_user": "ci", "datacenter": "dc",
     "vsphere_cluster": "c", "vsphere_datastore_cluster": "d", "vsphere_dvs_name": "s", "vsphere_folder": "/f",
     "base_domain": "example.test", "dns_servers": ["10.0.0.10", "10.0.0.11"],
-    "vsphere_required_tag_category": "", "vsphere_required_tag_name": "",
     "cilium_image_registry": MIRROR, "ntp_servers": ["ntp1.example.test", "ntp2.example.test"],
     "image_mirrors": [{"source": f"{RELEASE_DEV}/{repo}", "mirror": f"{MIRROR}/ocp"}
                       for repo in ("ocp-release", "ocp-v4.0-art-dev", "ocp-v5.0-art-dev")],
@@ -123,21 +122,26 @@ def check_terraform(work: Path) -> None:
     (fake / "nsupdate").write_text(f"#!/bin/sh\n{{ cat; echo ---; }} > {work}/dns.$$\n")
     (fake / "nsupdate").chmod(0o755)
     env["PATH"] = f"{fake}:{env['PATH']}"
-    for module, variables in {
+    modules = {
         "api_a_record": {"ip_addresses": ["10.0.5.4"], "cluster_domain": "c1.example.test"},
         "dns_a_record": {"hostnames_ip_addresses": {"c1-infra-01.c1.example.test": "10.0.5.1"},
                          "cluster_domain": "c1.example.test"},
-    }.items():
-        (code / module / "ci.auto.tfvars.json").write_text(json.dumps(variables))
-        run("terraform", "init", "-input=false", cwd=code / module, env=env)
-        run("terraform", "apply", "-auto-approve", "-input=false", cwd=code / module, env=env)
-    sent = sorted(line for file in work.glob("dns.*") for line in file.read_text().splitlines() if line != "---")
-    assert sent == sorted([
-        "update add api.c1.example.test 86400 IN A 10.0.5.4",
-        "update add api-int.c1.example.test 86400 IN A 10.0.5.4", "send",
-        "update add c1-infra-01.c1.example.test 86400 IN A 10.0.5.1", "send",
-        "update add 1.5.0.10.in-addr.arpa. 86400 PTR c1-infra-01.c1.example.test.", "send",
-    ]), sent
+    }
+    updates = [
+        "update add api.c1.example.test 86400 IN A 10.0.5.4\nupdate add api-int.c1.example.test 86400 IN A 10.0.5.4\nsend\n",
+        "update add c1-infra-01.c1.example.test 86400 IN A 10.0.5.1\nsend\n",
+        "update add 1.5.0.10.in-addr.arpa. 86400 PTR c1-infra-01.c1.example.test.\nsend\n",
+    ]
+    for server, first in {"": "", "10.0.0.10": "server 10.0.0.10\n"}.items():
+        for module, variables in modules.items():
+            (code / module / "ci.auto.tfvars.json").write_text(json.dumps({**variables, "update_server": server}))
+            run("terraform", "init", "-input=false", cwd=code / module, env=env)
+            run("terraform", "apply", "-auto-approve", "-input=false", f"-state={work}/{module}{server}.tfstate",
+                cwd=code / module, env=env)
+        sent = sorted(file.read_text().removesuffix("---\n") for file in work.glob("dns.*"))
+        assert sent == sorted(first + update for update in updates), sent
+        for file in work.glob("dns.*"):
+            file.unlink()
 
 
 def main() -> None:

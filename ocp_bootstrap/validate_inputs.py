@@ -6,12 +6,17 @@ from typing import Any, Dict, List
 from .constants import PULL_SECRET_FILE, SSH_PUBLIC_KEY_FILE, TRUST_BUNDLE_FILE
 from .vsphere_check import VSphereTagCheckError, check_required_tag
 
+_HOST = r"[A-Za-z0-9.:-]+"
 
-def node_setting_problems(profile: Dict[str, Any]) -> List[str]:
-    """ntp_servers and node_mtu: a wrong one shows only once the VMs run, as nodes that never join."""
+
+def setting_problems(profile: Dict[str, Any]) -> List[str]:
+    """What shows only once the VMs run (ntp_servers, node_mtu), or reaches a shell (dns_update_server)."""
     problems = []
+    dns_server = profile.get("dns_update_server") or ""
+    if dns_server and not re.fullmatch(_HOST, str(dns_server)):
+        problems.append(f"dns_update_server must be one host name or address, not {dns_server!r}")
     servers = profile.get("ntp_servers") or []
-    if not isinstance(servers, list) or not all(isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9.:-]+", s) for s in servers):
+    if not isinstance(servers, list) or not all(isinstance(s, str) and re.fullmatch(_HOST, s) for s in servers):
         problems.append(f"ntp_servers must be a list of host names or addresses, not {servers!r}")
     mtu = profile.get("node_mtu", 9000)
     if type(mtu) is not int or not 1400 <= mtu <= 9000:
@@ -31,7 +36,7 @@ def validate_inputs(profile: Dict[str, Any], logger: logging.Logger) -> None:
         missing.append(f"Pull secret not found: {PULL_SECRET_FILE}")
     if not SSH_PUBLIC_KEY_FILE.exists():
         missing.append(f"SSH public key not found: {SSH_PUBLIC_KEY_FILE}")
-    missing += node_setting_problems(profile)
+    missing += setting_problems(profile)
     if missing:
         for m in missing:
             logger.error(m)

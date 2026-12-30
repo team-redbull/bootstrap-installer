@@ -9,9 +9,9 @@ import yaml
 from jinja2 import Environment, FileSystemLoader
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from ocp_bootstrap import manifests  # noqa: E402
+from ocp_bootstrap import manifests, vsphere_check  # noqa: E402
 from ocp_bootstrap.constants import TEMPLATES_DIR  # noqa: E402
-from ocp_bootstrap.validate_inputs import node_setting_problems  # noqa: E402
+from ocp_bootstrap.validate_inputs import setting_problems  # noqa: E402
 
 LOG = logging.getLogger("test")
 CHRONY = """\
@@ -67,6 +67,19 @@ def test_argocds_account_comes_before_its_token(tmp_path):
     ({"ntp_servers": ["ntp1.example.test iburst"]}, ["ntp_servers"]),
     ({"node_mtu": "9000"}, ["node_mtu"]),
     ({"node_mtu": 9216}, ["node_mtu"]),
+    ({"dns_update_server": "dns1.example.test"}, []),
+    ({"dns_update_server": "10.0.0.10' $(id) '"}, ["dns_update_server"]),
+    ({"dns_update_server": ["10.0.0.10"]}, ["dns_update_server"]),
 ])
 def test_a_wrong_setting_stops_the_run_before_any_vm(profile, named):
-    assert [problem.split()[0] for problem in node_setting_problems(profile)] == named
+    assert [problem.split()[0] for problem in setting_problems(profile)] == named
+
+
+def test_an_untrusted_vcenter_names_both_ways_out(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise vsphere_check.requests.exceptions.SSLError("self-signed certificate")
+    monkeypatch.setattr(vsphere_check.requests, "post", refuse)
+    profile = {"vcenter": "vc1", "vcenter_user": "u", "vcenter_password": "p", "vsphere_cluster": "c", "datacenter": "d"}
+    vsphere_check.check_required_tag(profile, LOG)  # no tag asked for: vCenter is not called
+    with pytest.raises(vsphere_check.VSphereTagCheckError, match="additional-trust-bundle.pem.*vsphere_insecure_skip_verify"):
+        vsphere_check.check_required_tag({**profile, "vsphere_required_tag_name": "allowed"}, LOG)

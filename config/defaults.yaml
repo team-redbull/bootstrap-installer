@@ -64,6 +64,13 @@ node_mtu: 9000
 # site: without any, the nodes keep RHCOS's own, which are on the internet.
 ntp_servers: []
 
+# --- DNS updates -------------------------------------------------------------
+# The DNS server that takes this tool's records (nsupdate: api, api-int, the nodes' A and PTR).
+# Empty: nsupdate asks the container's own resolver which server has the zone. Set it per site
+# when the container runs in a Kubernetes cluster: CoreDNS there answers for every reverse zone
+# (in-addr.arpa) itself, gets the PTR updates, and refuses them with NOTIMP.
+dns_update_server: ""
+
 # --- Mirror registry ---------------------------------------------------------
 # One entry per source registry. Override per site/cluster if mirrors differ.
 image_mirrors:
@@ -98,10 +105,10 @@ terraform_bin: /usr/local/bin/terraform
 terraform_plugin_dir: ./providers
 
 # --- vSphere tag guard -------------------------------------------------------
-# Checked in Python (ocp_bootstrap/vsphere_check.py) before any provisioning —
-# bootstrap aborts if vsphere_cluster lacks this tag. Leave empty to skip.
-vsphere_required_tag_category: "is_nvm_Allowed"
-vsphere_required_tag_name: "yes"
+# Off by default: a site that marks the compute clusters it allows sets both in its profile,
+# and a run stops before any provisioning if vsphere_cluster lacks that tag.
+vsphere_required_tag_category: ""
+vsphere_required_tag_name: ""
 
 # --- APIs --------------------------------------------------------------------
 # VLAN Manager — omit vlan_manager_url in the cluster config to use it for auto-allocation

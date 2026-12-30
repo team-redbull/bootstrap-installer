@@ -68,11 +68,12 @@ MIID...
 ```
 
 When present, it's also used to verify TLS on the vSphere tag-guard REST
-check (`ocp_bootstrap/vsphere_check.py`). Without it, the check verifies
-against the system trust store by default. To skip verification entirely
-(not recommended), set `vsphere_insecure_skip_verify: true` explicitly in
-the site/cluster config — the tag guard never falls back to unverified TLS
-silently.
+check (`ocp_bootstrap/vsphere_check.py`), and then it alone: it must hold
+vCenter's CA too. Without it, the check verifies against the system trust store.
+
+**A site that uses the tag guard with a self-signed vCenter must do one of two things:**
+put that vCenter's CA in this file, or set `vsphere_insecure_skip_verify: true` in the
+site profile. The guard never falls back to unverified TLS silently.
 
 Note: the vSphere Terraform provider itself (`vsphere/main.tf`) still sets
 `allow_unverified_ssl = true` unconditionally — a separate, pre-existing gap
@@ -107,18 +108,29 @@ docker run --rm \
 One volume (`config/`) carries every file input; one env var carries the one
 secret that can't live on disk. Nothing else to wire up.
 
-## vSphere tag guard
+## Which DNS server gets the records
 
-Optional pre-provisioning check: aborts if the target compute cluster (
-`vsphere_cluster` in the site profile) lacks a specific vSphere tag. Set in
-`config/defaults.yaml` or per-site:
+The run adds its records (`api`, `api-int`, an A and a PTR record per node) with `nsupdate`. By
+default `nsupdate` asks the container's resolver which server has the zone, and sends the update
+there. **Inside a Kubernetes cluster that goes wrong for the PTR records:** the cluster's CoreDNS
+answers for every `in-addr.arpa` zone itself, so it gets the update, and refuses it (`NOTIMP`).
+Name the server in the site profile, and the records go there wherever the container runs:
 
 ```yaml
-vsphere_required_tag_category: "is_nvm_Allowed"
-vsphere_required_tag_name: "yes"
+dns_update_server: 10.100.0.10     # one name or address: a server that takes dynamic updates
 ```
 
-Leave `vsphere_required_tag_name` empty to skip the check. Runs via the
+## vSphere tag guard
+
+Optional pre-provisioning check, off by default: aborts if the target compute cluster (
+`vsphere_cluster` in the site profile) lacks a specific vSphere tag. Set both per site:
+
+```yaml
+vsphere_required_tag_category: "automation"
+vsphere_required_tag_name: "allowed"
+```
+
+Runs via the
 vCenter REST tagging API (`ocp_bootstrap/vsphere_check.py`) — not
 expressible in Terraform, since the `vmware/vsphere` provider has no data
 source that exposes which tags are attached to a compute cluster.

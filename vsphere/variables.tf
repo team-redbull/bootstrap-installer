@@ -76,6 +76,12 @@ variable "cluster_domain" {
   description = "Full cluster domain (e.g. mce-prod-01.example.com)."
 }
 
+variable "dns_update_server" {
+  type        = string
+  default     = ""
+  description = "DNS server that takes the records (nsupdate). Empty: the one the resolver's SOA record names."
+}
+
 variable "machine_cidr" {
   type        = string
   description = "Machine network CIDR (e.g. 10.0.5.0/24)."

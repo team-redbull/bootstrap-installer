@@ -34,8 +34,8 @@ printf %s "$line"
     return tmp_path
 
 
-def drop(commands) -> bool:
-    return dns.drop_bootstrap_records("c1.example.test", "10.0.5.7", commands / "kubeconfig", LOG)
+def drop(commands, **kwargs) -> bool:
+    return dns.drop_bootstrap_records("c1.example.test", "10.0.5.7", commands / "kubeconfig", LOG, **kwargs)
 
 
 def sent(commands) -> str:
@@ -48,6 +48,12 @@ def test_the_bootstrap_is_removed_once_it_is_done(commands):
     (commands / "status").write_text("\nprogressing\ncomplete\n")
     assert drop(commands) is True
     assert sent(commands) == UPDATE
+
+
+def test_the_sites_dns_server_gets_the_update(commands):
+    (commands / "status").write_text("complete\n")
+    assert drop(commands, update_server="10.0.0.10") is True
+    assert sent(commands) == "server 10.0.0.10\n" + UPDATE
 
 
 def test_a_bootstrap_that_is_not_done_keeps_its_address(commands, caplog):

@@ -83,7 +83,12 @@ def check_required_tag(profile: Dict[str, Any], logger: logging.Logger) -> None:
 
     logger.info(f"=== Checking vSphere tag guard ({tag_category}/{tag_name}) ===")
     verify = _verify(profile, logger)
-    session_id = _login(server, user, password, verify)
+    try:
+        session_id = _login(server, user, password, verify)
+    except requests.exceptions.SSLError as e:
+        raise VSphereTagCheckError(
+            f"The certificate of vCenter {server} is not trusted: put its CA in {TRUST_BUNDLE_FILE.name}, or set "
+            f"vsphere_insecure_skip_verify: true in the site profile. {e}") from e
 
     datacenters = _get(server, session_id, f"/rest/vcenter/datacenter?filter.names={datacenter_name}", verify)
     if not datacenters:
