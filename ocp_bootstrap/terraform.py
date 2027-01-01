@@ -1,8 +1,10 @@
+import json
 import logging
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import List
 
 from .utils import run_cmd
 
@@ -44,6 +46,42 @@ def _build_init_cmd(terraform_bin: str) -> list:
     return [terraform_bin, "init", "-input=false"]
 
 
+class PlanRefused(RuntimeError):
+    """The saved plan is not one to apply without a person's decision."""
+
+
+_HARMLESS_ACTIONS = {"no-op", "read", "create", "update"}
+# Each only sends one DNS record when it is made, and removes nothing when it is deleted. A record
+# that was refused leaves one behind that terraform replaces, which is how a second run sends it again.
+_REPLACEABLE_TYPES = {"null_resource"}
+
+
+def destructive_changes(plan_json: str) -> List[str]:
+    """What the plan deletes or replaces, and why. Raises PlanRefused when it cannot be read."""
+    try:
+        plan = json.loads(plan_json)
+        if not plan["format_version"] or plan.get("errored"):
+            raise ValueError
+        return [f"{change['address']} ({change.get('action_reason') or ' and '.join(change['change']['actions'])})"
+                for change in plan.get("resource_changes", [])
+                if not _HARMLESS_ACTIONS.issuperset(change["change"]["actions"]) and change["type"] not in _REPLACEABLE_TYPES]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise PlanRefused("terraform's plan could not be read, so what it deletes is not known") from None  # no cause: it quotes the plan
+
+
+def _check_plan(terraform_bin: str, tf_dir: Path, allow_replace: bool, logger: logging.Logger) -> None:
+    """Refuse a plan that deletes or replaces. Its JSON holds the vCenter password: never logged."""
+    shown = subprocess.run([terraform_bin, "show", "-json", "tfplan"], cwd=tf_dir, capture_output=True, text=True)
+    if shown.returncode:
+        raise PlanRefused(f"terraform could not show its plan: {shown.stderr.strip()[-300:]}")
+    found = destructive_changes(shown.stdout)
+    if found and not allow_replace:
+        raise PlanRefused(f"terraform would delete or replace what already stands: {', '.join(found)}. Nothing was applied. "
+                          "If that is what you want, run this again with --skip-ignition --allow-replace")
+    if found:
+        logger.warning(f"--allow-replace: terraform deletes or replaces {', '.join(found)}")
+
+
 def run_terraform(
     terraform_bin: str,
     terraform_dir: str,
@@ -51,8 +89,13 @@ def run_terraform(
     tfstate_path: Path,
     logger: logging.Logger,
     plugin_dir: str | None = None,
+    allow_replace: bool = False,
 ) -> None:
     """Run terraform init, plan (with live output), prompt for approval, then apply.
+
+    A plan that deletes or replaces anything but a DNS record's null_resource stops here, unless
+    allow_replace: create-upi-cluster answers the prompt without a person reading the plan, and a VM
+    whose creation failed half way is one terraform wants to replace.
 
     Each cluster keeps its own state file at tfstate_path so multiple clusters
     can share the same terraform code directory without overwriting each other's state.
@@ -88,6 +131,11 @@ def run_terraform(
     )
     if plan_result.returncode != 0:
         logger.error("Terraform plan failed")
+        sys.exit(1)
+    try:
+        _check_plan(terraform_bin, tf_dir, allow_replace, logger)
+    except PlanRefused as e:
+        logger.error(f"PLAN REFUSED: {e}")
         sys.exit(1)
 
     # Prompt for approval before applying

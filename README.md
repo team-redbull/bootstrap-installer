@@ -276,6 +276,9 @@ python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --work-dir /tmp
 # Destroy a previously provisioned cluster
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --destroy
 
+# Apply a plan that deletes or replaces VMs (docs/CONFIGURATION.md, "What terraform may replace")
+python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --skip-ignition --allow-replace
+
 # Extend the CSR approval window to 60 minutes
 python3 bootstrap.py --config config/clusters/my-cluster-01.yaml --csr-timeout 60
 
@@ -379,7 +382,7 @@ bootstrap-installer/
 │   ├── cni.py                        # Network plugin: OVN-Kubernetes or Cilium manifests
 │   ├── manifests.py                  # Every cluster's: chrony MachineConfigs, Argo CD's ServiceAccount
 │   ├── installer.py                  # openshift-install: from the mirror, and its wrapper
-│   ├── terraform.py                  # Terraform init/plan/apply/destroy
+│   ├── terraform.py                  # Terraform init/plan/apply/destroy; refuses a plan that replaces a VM
 │   ├── dns.py                        # Takes the bootstrap out of api/api-int; names the ingress records
 │   ├── csr.py                        # CSR approval loop
 │   ├── argocd.py                     # ArgoCD hub cluster registration

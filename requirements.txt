@@ -1,3 +1,5 @@
 requests>=2.31.0
 PyYAML>=6.0
 Jinja2>=3.1.0
+# 8.0.3 speaks to vCenter 6.5 to 8.0, and newer ones answer it in its own version.
+pyvmomi>=8.0.3.0.1,<9

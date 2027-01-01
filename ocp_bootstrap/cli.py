@@ -82,6 +82,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR), help=f"Output directory (default: {DEFAULT_WORK_DIR})")
     p.add_argument("--destroy", action="store_true", help="Destroy the cluster (terraform destroy)")
     p.add_argument("--skip-dns", action="store_true", help="No effect: this tool no longer creates *.apps")
+    p.add_argument("--allow-replace", action="store_true",
+                   help="Apply a terraform plan that deletes or replaces VMs (default: stop). Read the plan first")
     p.add_argument("--skip-terraform", action="store_true", help="Skip terraform (generate configs only)")
     p.add_argument("--skip-csr", action="store_true", help="Skip CSR approval loop")
     p.add_argument("--skip-ignition", action="store_true", help="Skip openshift-install (use existing ignition)")
@@ -279,7 +281,8 @@ def _run_terraform(ctx: ClusterCtx, args) -> None:
         return
     run_terraform(terraform_bin=ctx.terraform_bin, terraform_dir=ctx.terraform_dir,
                   tfvars_path=ctx.template_outputs["terraform.tfvars"],
-                  tfstate_path=ctx.tfstate_path, plugin_dir=ctx.plugin_dir, logger=ctx.logger)
+                  tfstate_path=ctx.tfstate_path, plugin_dir=ctx.plugin_dir, logger=ctx.logger,
+                  allow_replace=args.allow_replace)
     _run_csr(ctx, args)
     _run_argocd(ctx, args)
 

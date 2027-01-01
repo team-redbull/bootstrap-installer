@@ -67,9 +67,9 @@ MIID...
 -----END CERTIFICATE-----
 ```
 
-When present, it's also used to verify TLS on the vSphere tag-guard REST
-check (`ocp_bootstrap/vsphere_check.py`), and then it alone: it must hold
-vCenter's CA too. Without it, the check verifies against the system trust store.
+When present, it's also used to verify vCenter's TLS, for the vSphere tag guard
+(`ocp_bootstrap/vsphere_check.py`) and the port group search, and then it alone: it must
+hold vCenter's CA too. Without it, they verify against the system trust store.
 
 **With a self-signed vCenter, a site that uses the tag guard, or gives only the end of a
 [port group's name](#the-port-group), must do one of two things:**
@@ -124,13 +124,23 @@ dns_update_server: 10.100.0.10     # one name or address: a server that takes dy
 ## The port group
 
 `vm_network` is the port group's name, or **the end of it**: Cisco ACI names a port group by its path,
-`tenant|application|EPG`, and the EPG alone is enough. The run asks vCenter for the distributed port groups
-of the datacenter and takes the one with that name, else the one whose path ends in it. It logs the name it
-took. None, or more than one, stops the run before it creates anything, with the names it found.
+`tenant|application|EPG`, and the EPG alone is enough. The run asks vCenter for the port groups of the
+site's switch (`vsphere_dvs_name`) and takes the one with that name, else the one whose path ends in it. It
+logs the name it took. None, or more than one, stops the run before it creates anything, with the names it
+found. Port groups of another switch do not count, because terraform does not look there either.
 
-If vCenter cannot be asked (a certificate that is not trusted, more than 1000 port groups in the
-datacenter), the run warns, and terraform looks for exactly the name given. A self-signed vCenter needs its
+If vCenter cannot be asked (a certificate that is not trusted), the run warns, and terraform looks for exactly the name given. A self-signed vCenter needs its
 CA in `additional-trust-bundle.pem`, or `vsphere_insecure_skip_verify: true`.
+
+## What terraform may replace
+
+The run reads terraform's saved plan before it applies it. A plan that deletes or replaces a VM, a folder or
+a resource pool stops there, with what it would delete and why, and nothing is applied. It happens when a
+VM's creation failed half way (terraform calls it tainted), or when a setting changed that a VM cannot take
+in place. DNS records are the exception: one that was refused is sent again.
+
+To replace it on purpose, read the plan in the log and run it again with
+`--skip-ignition --allow-replace`.
 
 ## vSphere tag guard
 

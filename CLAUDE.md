@@ -81,7 +81,8 @@ Keys ending in `_env` are resolved to environment variables at load time (e.g., 
 | `cni.py` | Network plugin manifests: OVN's join subnet, or Cilium rendered with `helm template` |
 | `manifests.py` | What every cluster gets besides the release's manifests: a chrony MachineConfig per role (into `openshift/`), Argo CD's `argocd-manager` account (into `manifests/`, one object per file, in order) |
 | `installer.py` | `openshift-install`: taken from the mirror (`fetch_installer`), then manifests and ignition |
-| `terraform.py` | `terraform init/plan/apply/destroy` with per-cluster state |
+| `terraform.py` | `terraform init/plan/apply/destroy` with per-cluster state; refuses a saved plan that deletes or replaces anything but a DNS record (`--allow-replace`) |
+| `port_group.py` | pyVmomi: the port group of the site's switch whose name ends in `vm_network` |
 | `dns.py` | Removes the bootstrap's address from `api`/`api-int` with `nsupdate`; names the ingress records |
 | `csr.py` | CSR approval polling loop |
 | `argocd.py` | ArgoCD hub cluster registration via kube API (no CLI needed) |
